@@ -7,30 +7,32 @@ const installPromptReady = new Promise((resolve) => {
   resolveInstallPromptReady = resolve;
 });
 
-const installButtons = document.querySelectorAll(".button-cta");
+const installButtons = document.querySelectorAll("button.button-cta");
 const installButtonLabels = ["Download now", "Get the app"];
 const manifestLink = document.querySelector('link[rel="manifest"]');
 let installProblemMessage =
   "Install is not available yet. Use your browser menu and choose Add to Home screen if supported.";
 
-setInstallButtonLabels();
-initializeDownloadInstall();
-
-window.addEventListener("beforeinstallprompt", (event) => {
-  event.preventDefault();
-  deferredPrompt = event;
-  resolveInstallPromptReady(event);
+if (installButtons.length > 0) {
   setInstallButtonLabels();
-});
+  initializeDownloadInstall();
 
-window.addEventListener("appinstalled", () => {
-  deferredPrompt = null;
-  setOpenMode();
-});
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredPrompt = event;
+    resolveInstallPromptReady(event);
+    setInstallButtonLabels();
+  });
 
-installButtons.forEach((button) => {
-  button.addEventListener("click", handleDownloadClick);
-});
+  window.addEventListener("appinstalled", () => {
+    deferredPrompt = null;
+    setOpenMode();
+  });
+
+  installButtons.forEach((button) => {
+    button.addEventListener("click", handleDownloadClick);
+  });
+}
 
 async function initializeDownloadInstall() {
   await Promise.all([registerServiceWorker(), initializeInstallState()]);

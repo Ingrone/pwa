@@ -38,6 +38,12 @@
   <link rel="icon" type="image/png" href="favicon.png" />
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <style>
+    a.button-cta:focus-visible {
+      outline: 2px solid var(--color-branding);
+      outline-offset: 3px;
+    }
+  </style>
 
 
 
@@ -133,9 +139,41 @@
     <button class="button-cta" type="button">Download now</button>
   </section>
 
+  <script>
+    (() => {
+      const rsvpRoutes = {
+        "/client-rsvp": {
+          audience: "Client",
+          formUrl: "https://forms.gle/c5XzTrH3ZTwPKhzm8",
+        },
+        "/guest-rsvp": {
+          audience: "Guest",
+          formUrl: "https://forms.gle/GbJDyXDd4uQSsbTC8",
+        },
+        "/partner-rsvp": {
+          audience: "Partner",
+          formUrl: "https://forms.gle/8cCJYV822HpSr7Vf9",
+        },
+      };
+      const rsvp = rsvpRoutes[window.location.pathname.toLowerCase()];
+      if (!rsvp) {
+        return;
+      }
+
+      document.title = `PPC TODA ${rsvp.audience} RSVP`;
+      document.querySelectorAll("button.button-cta").forEach((button) => {
+        const link = document.createElement("a");
+        link.className = button.className;
+        link.href = rsvp.formUrl;
+        link.textContent = `Confirm ${rsvp.audience} Attendance`;
+        button.replaceWith(link);
+      });
+    })();
+  </script>
+
   <!-- script links -->
   <script type="module" src="js/reviewscards.js"></script>
-  <script src="js/downloadhelper.js?v=1.0.3"></script>
+  <script src="js/downloadhelper.js?v=1.0.4"></script>
   <script src="js/supportmodal.js?v=1.0.3"></script>
 
   <!-- scripts -->
