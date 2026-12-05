@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Page metadata -->
   <title>Book na sa PPC TODA!</title>
   <meta name="description"
     content="The official mobile application of Puerto Princesa City Tricycle Operators and Drivers Association Federation designed to enhance services and provide convenience, making transportation much easier and more reliable.">
@@ -25,6 +26,7 @@
     content="The official mobile application of Puerto Princesa City Tricycle Operators and Drivers Association Federation designed to enhance services and provide convenience, making transportation much easier and more reliable.">
   <meta name="twitter:image" content="https://assets.ppc-toda.com/download/qr.jpg">
   <meta name="twitter:image:alt" content="PPC TODA app download QR code">
+  <!-- End page metadata -->
 
 
 
@@ -117,7 +119,7 @@
     <div class="hero-container">
             <img src="./assets/assets/images/splash.png" alt="PPC TODA Logo" class="hero-logo" style="  width: 250px;
     height: auto;
-    margin-bottom: -70px; 
+    margin-bottom: -70px;
 ">
 <div style=" height: clamp(0px, 3vw, 10px);"></div>
       <h1 class="hero-title"><span class="hero-title-span">Tricycle</span> Booking at Your Fingertips</h1>
@@ -155,7 +157,8 @@
           formUrl: "https://forms.gle/8cCJYV822HpSr7Vf9",
         },
       };
-      const rsvp = rsvpRoutes[window.location.pathname.toLowerCase()];
+      const pathname = window.location.pathname.toLowerCase().replace(/\.html$/, "");
+      const rsvp = rsvpRoutes[pathname];
       if (!rsvp) {
         return;
       }

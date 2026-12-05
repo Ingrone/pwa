@@ -6,7 +6,9 @@
   "routes": [
     { "src": "/download", "dest": "/build/web/download.html" },
     { "src": "/home", "dest": "/build/web/home.html" },
-    { "src": "/(client|guest|partner)-rsvp", "dest": "/build/web/home.html" },
+    { "src": "/client-rsvp", "dest": "/build/web/client-rsvp.html" },
+    { "src": "/guest-rsvp", "dest": "/build/web/guest-rsvp.html" },
+    { "src": "/partner-rsvp", "dest": "/build/web/partner-rsvp.html" },
     { "src": "/(.*)", "dest": "/build/web/$1" }
   ]
 }

@@ -1,0 +1,211 @@
+<!-- Generated from home.html by scripts/generate-rsvp-pages.cjs. -->
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Page metadata -->
+  <title>PPC TODA Client RSVP</title>
+  <meta name="description" content="Confirm your attendance with PPC TODA.">
+  <meta property="og:title" content="PPC TODA Client RSVP">
+  <meta property="og:description" content="Confirm your attendance with PPC TODA.">
+  <meta property="og:image" content="https://assets.ppc-toda.com/PPCTODA.jpg">
+  <meta property="og:image:secure_url" content="https://assets.ppc-toda.com/PPCTODA.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="800">
+  <meta property="og:image:alt" content="PPC TODA">
+  <meta property="og:url" content="https://ppc-toda.com/client-rsvp">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="PPC TODA Client RSVP">
+  <meta name="twitter:description" content="Confirm your attendance with PPC TODA.">
+  <meta name="twitter:image" content="https://assets.ppc-toda.com/PPCTODA.jpg">
+  <meta name="twitter:image:alt" content="PPC TODA">
+  <!-- End page metadata -->
+
+
+
+
+  <link rel="manifest" href="/manifest.json" />
+
+  <link href="https://cdn.hugeicons.com/font/hgi-stroke-rounded.css" rel="stylesheet">
+  <link rel="stylesheet" href="style/index.css">
+  <link rel="stylesheet" href="style/supportmodal.css">
+
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <style>
+    a.button-cta:focus-visible {
+      outline: 2px solid var(--color-branding);
+      outline-offset: 3px;
+    }
+  </style>
+
+
+
+</head>
+
+<body>
+  <button class="support-fab" onclick="openSupportModal()">
+    <span class="material-icons" style="color: white; margin-right: 0;">support_agent</span>
+  </button>
+
+  <div id="supportModal" class="support-modal">
+    <div class="support-card">
+
+      <!-- HEADER -->
+      <div class="support-header">
+        <h3>Need assistance?</h3>
+        <button class="close-btn" onclick="closeSupportModal()">✕</button>
+      </div>
+
+      <!-- BODY -->
+      <div class="support-body">
+        <button class="support-btn" onclick="openFacebook()">
+          <i class="fa-brands fa-facebook"></i> Message us on Facebook <span class="material-icons"
+            style="margin-left: auto; margin-right: 0;">chevron_right</span>
+        </button>
+
+
+        <button class="support-btn" onclick="sendSMS()">
+          <span class="material-icons">chat</span> Send us a message <span class="material-icons"
+            style="margin-left: auto; margin-right: 0;">chevron_right</span>
+        </button>
+
+        <button class="support-btn" onclick="callUs()">
+          <span class="material-icons">call</span> Contact us <span class="material-icons"
+            style="margin-left: auto; margin-right: 0;">chevron_right</span>
+        </button>
+
+      </div>
+
+    </div>
+  </div>
+  <header class="site-header" data-site-header>
+    <!-- <nav class="nav-shell" aria-label="Main navigation">
+      <a class="brand-logo" href="#" aria-label="PPC TODA home">
+        <h1 class="branding">PPC TODA</h1>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-label="Toggle menu" aria-expanded="false" data-nav-toggle>
+        <span></span>
+        <span></span>
+      </button>
+
+      <div class="nav-menu" data-nav-menu>
+        <ul class="nav-links">
+          <li><a href="#industries">Industry</a></li>
+          <li><a href="#features">Products</a></li>
+          <li><a href="#hardware">Hardware</a></li>
+          <li><a href="#pricing">Pricing</a></li>
+          <li><a href="#reviews">Resources</a></li>
+          <li><a href="#footer">Company</a></li>
+        </ul>
+
+        <div class="nav-actions">
+          <a class="nav-login" href="http://guthib.com/" rel="noopener">Login</a>
+          <a class="button-cta" href="#demo">Download now</a>
+        </div>
+      </div>
+    </nav> -->
+  </header>
+  <section class="hero-section">
+    <div class="hero-container">
+            <img src="./assets/assets/images/splash.png" alt="PPC TODA Logo" class="hero-logo" style="  width: 250px;
+    height: auto;
+    margin-bottom: -70px;
+">
+<div style=" height: clamp(0px, 3vw, 10px);"></div>
+      <h1 class="hero-title"><span class="hero-title-span">Tricycle</span> Booking at Your Fingertips</h1>
+      <p class="hero-subtitle">The official mobile application of Puerto Princesa City Tricycle Operators and Drivers
+        Association Federation designed to enhance services and provide convenience, making transportation much easier
+        and
+        more reliable.</p>
+      <button class="button-cta" type="button">Download now</button>
+    </div>
+  </section>
+  <section>
+    <h1 class="hero-title">Why <span class="hero-title-span">People</span><br>Love PPC TODA</h1>
+    <p class="hero-subtitle">Real reviews from our passengers and partners in Puerto Princesa</p>
+    <div class="reviews-wrapper">
+      <div id="reviews-track"></div>
+    </div>
+    <p class="hero-subtitle" style="margin-top: 26px;">⭐ <span style="color: #facc15; font-weight: 700;">4.9</span>
+      Average rating from 20,000+ rides</p>
+    <button class="button-cta" type="button">Download now</button>
+  </section>
+
+  <script>
+    (() => {
+      const rsvpRoutes = {
+        "/client-rsvp": {
+          audience: "Client",
+          formUrl: "https://forms.gle/c5XzTrH3ZTwPKhzm8",
+        },
+        "/guest-rsvp": {
+          audience: "Guest",
+          formUrl: "https://forms.gle/GbJDyXDd4uQSsbTC8",
+        },
+        "/partner-rsvp": {
+          audience: "Partner",
+          formUrl: "https://forms.gle/8cCJYV822HpSr7Vf9",
+        },
+      };
+      const pathname = window.location.pathname.toLowerCase().replace(/\.html$/, "");
+      const rsvp = rsvpRoutes[pathname];
+      if (!rsvp) {
+        return;
+      }
+
+      document.title = `PPC TODA ${rsvp.audience} RSVP`;
+      document.querySelectorAll("button.button-cta").forEach((button) => {
+        const link = document.createElement("a");
+        link.className = button.className;
+        link.href = rsvp.formUrl;
+        link.textContent = `Confirm ${rsvp.audience} Attendance`;
+        button.replaceWith(link);
+      });
+    })();
+  </script>
+
+  <!-- script links -->
+  <script type="module" src="js/reviewscards.js"></script>
+  <script src="js/downloadhelper.js?v=1.0.4"></script>
+  <script src="js/supportmodal.js?v=1.0.3"></script>
+
+  <!-- scripts -->
+  <script>
+    function openInBrowser() {
+      const url = window.location.href;
+
+      if (/android/i.test(navigator.userAgent)) {
+        window.location.href =
+          "intent://" +
+          url.replace(/^https?:\/\//, "") +
+          "#Intent;scheme=https;package=com.android.chrome;end";
+      } else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+        window.location.href = url;
+      }
+    }
+
+    function detectWebview() {
+      const ua =
+        navigator.userAgent || navigator.vendor || window.opera || "";
+
+      return /(Telegram|WebView|wv|FBAN|FBAV|Instagram|Line|TikTok|Twitter)/i.test(
+        ua,
+      );
+    }
+
+    if (detectWebview() && !sessionStorage.getItem("redirected")) {
+      sessionStorage.setItem("redirected", "true");
+      openInBrowser();
+    }
+  </script>
+
+
+</body>
+
+</html>

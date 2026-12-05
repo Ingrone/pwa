@@ -53,16 +53,14 @@ for (const buildTarget of buildTargets) {
   }
 
   if (buildTarget === "web") {
-    const cacheBustResult = spawnSync(
-      process.execPath,
-      ["scripts/apply-web-cache-busters.cjs"],
-      {
+    for (const script of ["scripts/apply-web-cache-busters.cjs", "scripts/generate-rsvp-pages.cjs"]) {
+      const scriptResult = spawnSync(process.execPath, [script], {
         stdio: "inherit",
-      },
-    );
+      });
 
-    if (cacheBustResult.status !== 0) {
-      process.exit(cacheBustResult.status ?? 1);
+      if (scriptResult.status !== 0) {
+        process.exit(scriptResult.status ?? 1);
+      }
     }
   }
 }
