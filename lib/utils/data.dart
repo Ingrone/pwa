@@ -31,8 +31,6 @@ void resetSelfieDraftState() {
   selfieFileNeedsHorizontalFlip = false;
   selfieFileFromMobileCamera = false;
 }
-bool isAdSeen = false;
-bool isAd1Seen = false;
 bool isSharing = false;
 bool isChatViewOpen = false;
 bool isLoadingDialogOpen = false;
@@ -48,7 +46,6 @@ final ValueNotifier<List<String>> notificationDiagnosticsLogListenable =
     ValueNotifier(const []);
 Address? pickupAddress;
 bool isTourist = false;
-bool showBranch = false;
 Address? dropoffAddress;
 bool showParseText = false;
 bool locUnavailable = false;

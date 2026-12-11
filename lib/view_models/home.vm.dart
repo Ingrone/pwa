@@ -73,7 +73,6 @@ class HomeViewModel extends GMapViewModel {
   Timer? _delayedSignalRefreshTimer;
   bool _isShowingTerminalOrderDialog = false;
   bool _isHandlingCancelledOrderTransition = false;
-  bool _shouldSuppressAutomaticPartnerDisplays = false;
   bool _isPollingOngoingOrderWithoutDriver = false;
   bool hasHydratedOngoingOrderMeta = false;
   bool _hasManualPaymentMethodOverride = false;
@@ -198,10 +197,6 @@ class HomeViewModel extends GMapViewModel {
 
   bool get isShowingTerminalOrderTransition =>
       _isHandlingCancelledOrderTransition || _isShowingTerminalOrderDialog;
-
-  bool get shouldSuppressAutomaticPartnerDisplays =>
-      _shouldSuppressAutomaticPartnerDisplays ||
-      isShowingTerminalOrderTransition;
 
   String? _homePreviewKey(String? message) {
     final orderCode = (ongoingOrder?.code ?? "").trim();
@@ -1111,10 +1106,6 @@ class HomeViewModel extends GMapViewModel {
   }
 
   initialise() async {
-    isAdSeen = StorageService.prefs?.getBool("is_ad_seen") ??
-        !AuthService.isLoggedIn();
-    isAd1Seen = StorageService.prefs?.getBool("is_ad_1_seen") ??
-        !AuthService.isLoggedIn();
     notifyListeners();
     if (AuthService.isLoggedIn()) {
       if (ongoingOrder == null) {
@@ -1346,7 +1337,6 @@ class HomeViewModel extends GMapViewModel {
     }
 
     _lastShownTerminalOrderDialogKey = dialogKey;
-    _shouldSuppressAutomaticPartnerDisplays = true;
     _isShowingTerminalOrderDialog = true;
 
     if (!isChatViewOpen) {
@@ -1383,7 +1373,6 @@ class HomeViewModel extends GMapViewModel {
       return;
     }
     _isHandlingCancelledOrderTransition = true;
-    _shouldSuppressAutomaticPartnerDisplays = true;
 
     final reason = (cancelledOrder?.reason ?? "").toLowerCase();
     final shouldRestorePreview = reason != "rebook";
@@ -2323,7 +2312,6 @@ class HomeViewModel extends GMapViewModel {
     }
 
     final resolvedBookingPayableFare = _resolvedBookingPayableFare;
-    _shouldSuppressAutomaticPartnerDisplays = true;
     _submittingBookingFare = resolvedBookingPayableFare;
     notifyListeners();
     final params = isPartnerBooking
@@ -2438,7 +2426,6 @@ class HomeViewModel extends GMapViewModel {
         if (message.contains("ongoing booking") && await recoverPartnerBooking()) {
           return;
         }
-        _shouldSuppressAutomaticPartnerDisplays = false;
         notifyListeners();
         showError(apiResponse.message);
       }
@@ -2447,7 +2434,6 @@ class HomeViewModel extends GMapViewModel {
         AlertService().stopLoading(forceStop: true);
       }
       if (await recoverPartnerBooking()) return;
-      _shouldSuppressAutomaticPartnerDisplays = false;
       notifyListeners();
       showError(e);
     } finally {
@@ -2764,7 +2750,6 @@ class HomeViewModel extends GMapViewModel {
       );
       if (apiResponse.allGood) {
         AlertService().stopLoading(forceStop: true);
-        _shouldSuppressAutomaticPartnerDisplays = true;
         if (orderCode != null && orderCode.isNotEmpty) {
           await markCurrentOrderUserSeen();
         } else {
@@ -2969,7 +2954,6 @@ class HomeViewModel extends GMapViewModel {
     pickupAddress = null;
     ongoingOrder = null;
     deliveredReceiptOrder = null;
-    _shouldSuppressAutomaticPartnerDisplays = false;
     _isRefreshingOngoingOrderFromSignal = false;
     _hasPendingSignalRefresh = false;
     _pendingSignalRefreshReason = null;

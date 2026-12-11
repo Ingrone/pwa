@@ -84,7 +84,7 @@ class AuthRequest extends HttpService {
         "topics": topics.join(","),
         "action": "subscribeTopics",
       };
-      final fcmUrl = "${Api.baseUrl}${Api.fcm}";
+      const fcmUrl = "${Api.baseUrl}${Api.fcm}";
       final apiResult = await post(
         fcmUrl,
         body,

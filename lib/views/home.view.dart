@@ -20,21 +20,20 @@ import 'package:pwa/views/history.view.dart';
 import 'package:pwa/views/profile.view.dart';
 import 'package:pwa/view_models/Load.vm.dart';
 import 'package:pwa/views/settings.view.dart';
+import 'package:pwa/views/services.view.dart';
 import 'package:pwa/widgets/gmap.widget.dart';
 import 'package:pwa/view_models/home.vm.dart';
 import 'package:pwa/utils/map_types.dart' as gmaps;
 import 'package:pwa/models/address.model.dart';
+import 'package:pwa/models/banner.dart' as promo;
 import 'package:pwa/widgets/button.widget.dart';
 import 'package:pwa/widgets/text_field.widget.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/services/push.service.dart';
 import 'package:pwa/view_models/splash.vm.dart';
 import 'package:pwa/services/alert.service.dart';
-import 'package:pwa/widgets/partner_button.dart';
 import 'package:pwa/widgets/partner_dashboard_header.dart';
-import 'package:pwa/widgets/partner_display.dart';
 import 'package:pwa/models/coordinates.model.dart';
-import 'package:pwa/services/storage.service.dart';
 import 'package:pwa/widgets/list_tile.widget.dart';
 import 'package:pwa/widgets/branded_circular_loader.widget.dart';
 import 'package:pwa/widgets/network_image.widget.dart';
@@ -64,14 +63,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   Timer? _homeMapInteractionDelayTimer;
   gmaps.LatLng? _homeMapCenter;
   bool _isIOSMenuOpen = false;
-  String? _activePartnerDisplay;
-  bool _hasQueuedAutomaticPartnerDisplays = false;
-  bool _isShowingAutomaticPartnerDisplay = false;
-  final List<String> _pendingAutomaticPartnerDisplays = [];
   bool _acceptedDefaultLocationFallback = false;
   bool _keepHomeMapInteractionBlocked = false;
-  bool _isPressingPartnerButton = false;
-  bool _isPressingPartnerDisplay = false;
+  bool _isPressingServicesButton = false;
+  ServiceOption _selectedService = ServiceOption.express;
 
   @override
   void initState() {
@@ -131,21 +126,12 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     );
   }
 
-  void _setPartnerButtonPressActive(bool isPressed) {
-    if (_isPressingPartnerButton == isPressed || !mounted) {
+  void _setServicesButtonPressActive(bool isPressed) {
+    if (_isPressingServicesButton == isPressed || !mounted) {
       return;
     }
     setState(() {
-      _isPressingPartnerButton = isPressed;
-    });
-  }
-
-  void _setPartnerDisplayPressActive(bool isPressed) {
-    if (_isPressingPartnerDisplay == isPressed || !mounted) {
-      return;
-    }
-    setState(() {
-      _isPressingPartnerDisplay = isPressed;
+      _isPressingServicesButton = isPressed;
     });
   }
 
@@ -278,112 +264,112 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     _closeIOSMenu();
   }
 
-  void _showPartnerDisplay(String partner) {
-    setState(() {
-      isAdSeen = true;
-      isAd1Seen = true;
-      if (partner == "mnb") {
-        isAdSeen = false;
-      } else if (partner == "sbb") {
-        isAd1Seen = false;
+  Future<List<promo.Banner>> _loadServicePromotions() async {
+    if (gBanners.isEmpty) {
+      await SplashViewModel().getBanners();
+    }
+    return List.of(gBanners);
+  }
+
+  Widget _buildMoreServicesButton(HomeViewModel vm) {
+    const blue = Color(0xFF007BFF);
+    const radius = 24.0;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF030744).withValues(alpha: 0.25),
+            blurRadius: 2,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: WidgetButton(
+        mainColor: Colors.white,
+        suppressInteraction: true,
+        borderRadius: radius,
+        onTapStart: () => _setServicesButtonPressActive(true),
+        onTapEnd: () => _setServicesButtonPressActive(false),
+        onTap: () => _openServices(vm),
+        child: const SizedBox(
+          height: 48,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.apps_rounded, color: blue, size: 20),
+                SizedBox(width: 8),
+                Text(
+                  "More Services",
+                  style: TextStyle(color: blue, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openServices(HomeViewModel vm) async {
+    final showPromotions = !AuthService.inReviewMode() &&
+        isBool(AppStrings.homeSettingsObject?["show_ad"] ?? true);
+    final promotions = showPromotions ? _loadServicePromotions() : null;
+    final selection = await Navigator.of(context).push<ServicesSelection>(
+      MaterialPageRoute<ServicesSelection>(
+        builder: (_) => ServicesView(
+          promotions: promotions,
+          selectedService: _selectedService,
+        ),
+      ),
+    );
+    if (!mounted || selection == null || !_isBookingSelectionFlow(vm)) {
+      return;
+    }
+    final (service: service, dropoff: branch) = selection;
+    if (branch == null) {
+      _selectBookingService(service);
+      return;
+    }
+
+    if (!AuthService.isLoggedIn()) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => const LoginView()),
+      );
+      return;
+    }
+
+    final pickup = pickupAddress;
+    if (pickup == null) {
+      if (service == ServiceOption.eatOut) {
+        setState(() {
+          _selectedService = ServiceOption.eatOut;
+          dropoffAddress = branch;
+        });
       }
-      showBranch = false;
-      _activePartnerDisplay = partner;
-    });
-  }
-
-  Future<void> _showPartnerDisplayWithBanners(String partner) async {
-    _pendingAutomaticPartnerDisplays.clear();
-    _isShowingAutomaticPartnerDisplay = false;
-    if (gBanners.isEmpty) {
-      await SplashViewModel().getBanners();
-    }
-    _showPartnerDisplay(partner);
-  }
-
-  Future<void> _queueAutomaticPartnerDisplaysIfNeeded(HomeViewModel vm) async {
-    if (_hasQueuedAutomaticPartnerDisplays ||
-        _activePartnerDisplay != null ||
-        AuthService.inReviewMode() ||
-        vm.shouldSuppressAutomaticPartnerDisplays ||
-        vm.ongoingOrder != null ||
-        !isBool(AppStrings.homeSettingsObject?["show_ad"] ?? true)) {
+      showError("Please select a pickup location first");
       return;
     }
 
-    _hasQueuedAutomaticPartnerDisplays = true;
-    if (gBanners.isEmpty) {
-      await SplashViewModel().getBanners();
-    }
+    _selectBookingService(service);
+    await vm.previewSelectedRouteOnHome(
+      pickup: pickup,
+      dropoff: branch,
+      animateMap: true,
+    );
+  }
+
+  void _selectBookingService(ServiceOption? service) {
     if (!mounted ||
-        _activePartnerDisplay != null ||
-        vm.shouldSuppressAutomaticPartnerDisplays ||
-        vm.ongoingOrder != null) {
+        service == null ||
+        !service.canBook ||
+        _selectedService == service) {
       return;
     }
-
-    _pendingAutomaticPartnerDisplays.clear();
-    if (_hasValidBannerImages(
-      _partnerBannersExcludingHosts([
-        "mnb.com",
-        "sbb.com",
-      ]),
-    )) {
-      _pendingAutomaticPartnerDisplays.add("ppc");
-    }
-    _pendingAutomaticPartnerDisplays
-      ..add("mnb")
-      ..add("sbb");
-    _showNextAutomaticPartnerDisplay();
-  }
-
-  bool _hasValidBannerImages(List<BannerModel> banners) {
-    return banners.any((banner) {
-      return sanitizeImageUrl(banner.photo).isNotEmpty;
-    });
-  }
-
-  void _showNextAutomaticPartnerDisplay() {
-    if (!mounted) {
-      return;
-    }
-    if (_pendingAutomaticPartnerDisplays.isEmpty) {
-      _isShowingAutomaticPartnerDisplay = false;
-      return;
-    }
-    _isShowingAutomaticPartnerDisplay = true;
-    _showPartnerDisplay(_pendingAutomaticPartnerDisplays.removeAt(0));
-  }
-
-  Future<void> _closePartnerDisplay({
-    Future<void> Function()? beforeClose,
-  }) async {
-    await beforeClose?.call();
-    if (!mounted) {
-      return;
-    }
-    final nextAutomaticPartner = _isShowingAutomaticPartnerDisplay &&
-            _pendingAutomaticPartnerDisplays.isNotEmpty
-        ? _pendingAutomaticPartnerDisplays.removeAt(0)
-        : null;
-    setState(() {
-      _activePartnerDisplay = nextAutomaticPartner;
-      _isPressingPartnerDisplay = false;
-      showBranch = false;
-    });
-    if (nextAutomaticPartner == null) {
-      _isShowingAutomaticPartnerDisplay = false;
-    }
-  }
-
-  void _clearPartnerDisplay() {
-    _pendingAutomaticPartnerDisplays.clear();
-    _isShowingAutomaticPartnerDisplay = false;
-    setState(() {
-      _activePartnerDisplay = null;
-      _isPressingPartnerDisplay = false;
-      showBranch = false;
-    });
+    setState(() => _selectedService = service);
   }
 
   String _currentUserPhotoFileName() {
@@ -685,80 +671,6 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
         return _buildHomeImageFallback();
       },
     );
-  }
-
-  bool _bannerMatchesHost(dynamic banner, String host) {
-    final normalizedHost = host.toLowerCase();
-    final link = (banner.link ?? "").trim().toLowerCase();
-    final uri = Uri.tryParse(link);
-    final linkHost = uri?.host.toLowerCase() ?? "";
-    return link == normalizedHost ||
-        link.startsWith("$normalizedHost/") ||
-        link == "https://$normalizedHost" ||
-        link.startsWith("https://$normalizedHost/") ||
-        link == "http://$normalizedHost" ||
-        link.startsWith("http://$normalizedHost/") ||
-        linkHost == normalizedHost ||
-        linkHost.endsWith(".$normalizedHost");
-  }
-
-  List<BannerModel> _partnerBannersForHost(String host) {
-    return gBanners.where((banner) {
-      return _bannerMatchesHost(banner, host);
-    }).map((banner) {
-      return BannerModel(
-        photo: banner.photo ?? "",
-        link: banner.link ?? "",
-      );
-    }).toList();
-  }
-
-  List<BannerModel> _partnerBannersExcludingHosts(List<String> hosts) {
-    return gBanners.where((banner) {
-      return !hosts.any((host) => _bannerMatchesHost(banner, host));
-    }).map((banner) {
-      return BannerModel(
-        photo: banner.photo ?? "",
-        link: banner.link ?? "",
-      );
-    }).toList();
-  }
-
-  Future<void> _openPartnerBannerLink(BannerModel banner) async {
-    final rawLink = banner.link.trim();
-    if (rawLink.isEmpty) {
-      return;
-    }
-
-    final normalizedLink =
-        rawLink.contains("://") ? rawLink : "https://$rawLink";
-    final uri = Uri.tryParse(normalizedLink);
-    if (uri == null) {
-      return;
-    }
-
-    final host = uri.host.toLowerCase();
-    if (host == "facebook.com" || host == "www.facebook.com") {
-      final facebookAppUri = Uri.parse(
-        "fb://facewebmodal/f?href=${Uri.encodeComponent(normalizedLink)}",
-      );
-      try {
-        if (await canLaunchUrl(facebookAppUri) &&
-            await launchUrl(
-              facebookAppUri,
-              mode: LaunchMode.externalApplication,
-            )) {
-          return;
-        }
-      } catch (_) {}
-    }
-
-    try {
-      await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
-    } catch (_) {}
   }
 
   Future<void> _openSupportChannel([HomeViewModel? vm]) async {
@@ -2043,21 +1955,6 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             vm.ongoingOrder?.bookingSourceLabel ?? "Via App";
         final completedReceiptSourceLabel =
             vm.completedReceiptOrder?.bookingSourceLabel ?? ongoingSourceLabel;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || vm.isResolvingInitialOngoingOrder) {
-            return;
-          }
-          if (vm.shouldSuppressAutomaticPartnerDisplays ||
-              vm.ongoingOrder != null) {
-            if (_activePartnerDisplay != null ||
-                _pendingAutomaticPartnerDisplays.isNotEmpty ||
-                _isShowingAutomaticPartnerDisplay) {
-              _clearPartnerDisplay();
-            }
-            return;
-          }
-          unawaited(_queueAutomaticPartnerDisplaysIfNeeded(vm));
-        });
         return Scaffold(
           key: _scaffoldKey,
           resizeToAvoidBottomInset: false,
@@ -2224,8 +2121,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                         vm.isCameraMovePending));
                                         final canInteractWithMap =
                                             !_keepHomeMapInteractionBlocked &&
-                                                !_isPressingPartnerButton &&
-                                                !_isPressingPartnerDisplay &&
+                                                !_isPressingServicesButton &&
                                                 !shouldShowHomeMapLoadingIndicator &&
                                                 !vm.isMapInteractionLocked;
                                         return GoogleMapWidget(
@@ -2511,89 +2407,23 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                         ],
                                       ),
                                     ),
-                                    AuthService.inReviewMode() ||
-                                            vm.ongoingOrder != null ||
-                                            !isBool(
-                                              AppStrings.homeSettingsObject?[
-                                                      "show_ad"] ??
-                                                  true,
-                                            )
-                                        ? const SizedBox.shrink()
-                                        : ValueListenableBuilder<bool>(
-                                            valueListenable:
-                                                vm.showPartnerButtons,
-                                            builder:
-                                                (_, showPartnerButtons, __) {
-                                              final showPpcButton =
-                                                  _partnerBannersExcludingHosts([
-                                                "mnb.com",
-                                                "sbb.com",
-                                              ]).any((banner) {
-                                                return sanitizeImageUrl(
-                                                  banner.photo,
-                                                ).isNotEmpty;
-                                              });
-                                              return Positioned(
-                                                left: 0,
-                                                right: 0,
-                                                bottom: showPartnerButtons
-                                                    ? 20
-                                                    : -500,
-                                                child: Row(
-                                                  mainAxisAlignment:
-                                                      MainAxisAlignment.center,
-                                                  children: [
-                                                    PartnerButtonWidget(
-                                                      image: AppImages.mnb,
-                                                      show: true,
-                                                      onPressChanged:
-                                                          _setPartnerButtonPressActive,
-                                                      onTap: () async {
-                                                        await _showPartnerDisplayWithBanners(
-                                                          "mnb",
-                                                        );
-                                                      },
-                                                    ),
-                                                    const SizedBox(
-                                                      width: 12,
-                                                    ),
-                                                    if (showPpcButton)
-                                                      PartnerButtonWidget(
-                                                        image: AppImages.logo,
-                                                        show: true,
-                                                        onPressChanged:
-                                                            _setPartnerButtonPressActive,
-                                                        borderColor:
-                                                            const Color(
-                                                          0xFF007BFF,
-                                                        ),
-                                                        borderWidth: 1,
-                                                        onTap: () async {
-                                                          await _showPartnerDisplayWithBanners(
-                                                            "ppc",
-                                                          );
-                                                        },
-                                                      ),
-                                                    if (showPpcButton)
-                                                      const SizedBox(
-                                                        width: 12,
-                                                      ),
-                                                    PartnerButtonWidget(
-                                                      image: AppImages.sbb,
-                                                      show: true,
-                                                      onPressChanged:
-                                                          _setPartnerButtonPressActive,
-                                                      onTap: () async {
-                                                        await _showPartnerDisplayWithBanners(
-                                                          "sbb",
-                                                        );
-                                                      },
-                                                    ),
-                                                  ],
-                                                ),
-                                              );
-                                            },
-                                          ),
+                                    if (vm.ongoingOrder == null)
+                                      ValueListenableBuilder<bool>(
+                                        valueListenable: vm.showServicesButton,
+                                        builder: (_, showServicesButton, __) {
+                                          if (!showServicesButton) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          return Positioned(
+                                            left: 0,
+                                            right: 0,
+                                            bottom: 20,
+                                            child: Center(
+                                              child: _buildMoreServicesButton(vm),
+                                            ),
+                                          );
+                                        },
+                                      ),
                                     ValueListenableBuilder<bool>(
                                       valueListenable:
                                           vm.showMapLoadingIndicator,
@@ -3759,9 +3589,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                         height: 8,
                                                                                       ),
                                                                                       Text(
-                                                                                        capitalizeWords(
-                                                                                          previewVehicle.name!,
-                                                                                        ),
+                                                                                        _selectedService.label,
                                                                                         style: const TextStyle(
                                                                                           height: 1.05,
                                                                                           fontSize: 14,
@@ -3771,13 +3599,16 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                           fontWeight: FontWeight.bold,
                                                                                         ),
                                                                                       ),
-                                                                                      Text(
-                                                                                        "${previewVehicle.maxSeat!} Seater",
-                                                                                        style: const TextStyle(
-                                                                                          height: 1.05,
-                                                                                          fontSize: 12,
-                                                                                          color: Color(
-                                                                                            0xFF007BFF,
+                                                                                      FittedBox(
+                                                                                        fit: BoxFit.scaleDown,
+                                                                                        child: Text(
+                                                                                          _selectedService.subtitle,
+                                                                                          style: const TextStyle(
+                                                                                            height: 1.05,
+                                                                                            fontSize: 12,
+                                                                                            color: Color(
+                                                                                              0xFF007BFF,
+                                                                                            ),
                                                                                           ),
                                                                                         ),
                                                                                       ),
@@ -5910,164 +5741,6 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                   ),
                                 );
                               }(),
-                        () {
-                          try {
-                            final showPpc = _activePartnerDisplay == "ppc";
-                            return PartnerDisplayWidget(
-                              show: showPpc,
-                              onClose: () {
-                                unawaited(_closePartnerDisplay());
-                              },
-                              onPressChanged: _setPartnerDisplayPressActive,
-                              isLoggedIn: () => AuthService.isLoggedIn(),
-                              onSelectDropoff: (
-                                latLng,
-                                branchName,
-                              ) {},
-                              banners: _partnerBannersExcludingHosts([
-                                "mnb.com",
-                                "sbb.com",
-                              ]),
-                              partnerName: "PPC TODA",
-                              partnerDescription: "Tap an image to open link",
-                              partnerImage: AppImages.logo,
-                              branches: const [],
-                              onBannerTap: _openPartnerBannerLink,
-                            );
-                          } catch (_) {
-                            return const SizedBox();
-                          }
-                        }(),
-                        () {
-                          try {
-                            final showMnb = _activePartnerDisplay == "mnb";
-                            return PartnerDisplayWidget(
-                              show: showMnb,
-                              onClose: () async {
-                                await _closePartnerDisplay(
-                                  beforeClose: () async {
-                                    await StorageService.prefs?.setBool(
-                                      "is_ad_seen",
-                                      true,
-                                    );
-                                    isAdSeen = true;
-                                  },
-                                );
-                              },
-                              onPressChanged: _setPartnerDisplayPressActive,
-                              isLoggedIn: () => AuthService.isLoggedIn(),
-                              onSelectDropoff: (
-                                latLng,
-                                branchName,
-                              ) {
-                                dropoffAddress = Address(
-                                  addressLine: branchName,
-                                  coordinates: Coordinates(
-                                    double.parse("${latLng.lat}"),
-                                    double.parse("${latLng.lng}"),
-                                  ),
-                                );
-                                vm.drawDropPolyLines(
-                                  "pickup-dropoff",
-                                  pickupAddress!.latLng,
-                                  latLng,
-                                  null,
-                                );
-                                vm.fetchVehicleTypesPricing();
-                                _clearPartnerDisplay();
-                              },
-                              banners: _partnerBannersForHost("mnb.com"),
-                              partnerName: "Max & Bunny",
-                              partnerDescription:
-                                  "Dine in and help a driver earn!",
-                              partnerImage: AppImages.mnb,
-                              branches: [
-                                Branch(
-                                  id: 1,
-                                  name: "San Pedro Branch",
-                                  latLng: const gmaps.LatLng(
-                                    9.762115888944837,
-                                    118.75241723828879,
-                                  ),
-                                ),
-                                Branch(
-                                  id: 2,
-                                  name: "SM Branch",
-                                  latLng: const gmaps.LatLng(
-                                    9.743318345512021,
-                                    118.7390989745996,
-                                  ),
-                                ),
-                              ],
-                            );
-                          } catch (_) {
-                            return const SizedBox();
-                          }
-                        }(),
-                        () {
-                          try {
-                            final showSbb = _activePartnerDisplay == "sbb";
-                            return PartnerDisplayWidget(
-                              show: showSbb,
-                              onClose: () async {
-                                await _closePartnerDisplay(
-                                  beforeClose: () async {
-                                    await StorageService.prefs
-                                        ?.setBool("is_ad_1_seen", true);
-                                    isAd1Seen = true;
-                                  },
-                                );
-                              },
-                              onPressChanged: _setPartnerDisplayPressActive,
-                              isLoggedIn: () => AuthService.isLoggedIn(),
-                              onSelectDropoff: (
-                                latLng,
-                                branchName,
-                              ) {
-                                dropoffAddress = Address(
-                                  addressLine: branchName,
-                                  coordinates: Coordinates(
-                                    double.parse("${latLng.lat}"),
-                                    double.parse("${latLng.lng}"),
-                                  ),
-                                );
-                                vm.drawDropPolyLines(
-                                  "pickup-dropoff",
-                                  pickupAddress!.latLng,
-                                  latLng,
-                                  null,
-                                );
-                                vm.fetchVehicleTypesPricing();
-                                _clearPartnerDisplay();
-                              },
-                              banners: _partnerBannersForHost("sbb.com"),
-                              partnerName: "Sabie Bakes",
-                              partnerDescription:
-                                  "Dine in and help a driver earn!",
-                              partnerImage: AppImages.sbb,
-                              branches: [
-                                Branch(
-                                  id: 1,
-                                  name: "BM Road Branch",
-                                  latLng: const gmaps.LatLng(
-                                    9.765574270055104,
-                                    118.76115291309709,
-                                  ),
-                                ),
-                                Branch(
-                                  id: 2,
-                                  name: "SM Branch",
-                                  latLng: const gmaps.LatLng(
-                                    9.74394439548003,
-                                    118.7398234327833,
-                                  ),
-                                ),
-                              ],
-                            );
-                          } catch (_) {
-                            return const SizedBox();
-                          }
-                        }(),
                       ],
                     ),
                   );

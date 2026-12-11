@@ -15,14 +15,16 @@ import 'package:pwa/widgets/text_field.widget.dart';
 import 'package:pwa/widgets/network_image.widget.dart';
 
 class LoginView extends StatefulWidget {
-  const LoginView({super.key});
+  const LoginView({super.key, this.returnToCaller = false});
+
+  final bool returnToCaller;
 
   @override
   State<LoginView> createState() => _LoginViewState();
 }
 
 class _LoginViewState extends State<LoginView> with WidgetsBindingObserver {
-  LoginViewModel loginViewModel = LoginViewModel();
+  late final LoginViewModel loginViewModel;
   final FocusNode _phoneFocusNode = FocusNode();
   final FocusNode _passwordFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
@@ -30,6 +32,13 @@ class _LoginViewState extends State<LoginView> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    loginViewModel = LoginViewModel(
+      onLoginSuccess: widget.returnToCaller
+          ? () {
+              if (mounted) Navigator.of(context).pop();
+            }
+          : null,
+    );
     WidgetsBinding.instance.addObserver(this);
     _phoneFocusNode.addListener(_handleFocusChange);
     _passwordFocusNode.addListener(_handleFocusChange);
@@ -129,6 +138,8 @@ class _LoginViewState extends State<LoginView> with WidgetsBindingObserver {
         onViewModelReady: (vm) => vm.initialise(),
         builder: (context, vm, child) {
           final canUseGoogleAuth = isGoogleAuthLikelySupported();
+          final showLoginMethodToggle =
+              canUseGoogleAuth && !AuthService.inReviewMode();
           final useGoogleFlow = isTourist && canUseGoogleAuth;
           final mediaQuery = MediaQuery.of(context);
           return GestureDetector(
@@ -247,75 +258,76 @@ class _LoginViewState extends State<LoginView> with WidgetsBindingObserver {
                             ),
                             child: SizedBox(
                               width: double.infinity.clamp(0, 800),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
+                              child: Wrap(
+                                alignment: showLoginMethodToggle
+                                    ? WrapAlignment.spaceBetween
+                                    : WrapAlignment.end,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                runSpacing: 8,
                                 children: [
-                                  AuthService.inReviewMode() ||
-                                          !canUseGoogleAuth
-                                      ? const SizedBox.shrink()
-                                      : WidgetButton(
-                                          onTap: () {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
-                                            vm.passwordTEC.clear();
-                                            vm.phoneTEC.clear();
-                                            setState(
-                                              () {
-                                                isTourist = !useGoogleFlow;
-                                              },
-                                            );
+                                  if (showLoginMethodToggle)
+                                    WidgetButton(
+                                      onTap: () {
+                                        FocusManager.instance.primaryFocus
+                                            ?.unfocus();
+                                        vm.passwordTEC.clear();
+                                        vm.phoneTEC.clear();
+                                        setState(
+                                          () {
+                                            isTourist = !useGoogleFlow;
                                           },
-                                          borderRadius: 6,
-                                          mainColor: Colors.transparent,
-                                          isTransparentColor: true,
-                                          useDefaultHoverColor: false,
-                                          interactionColor:
-                                              const Color(0x14030744),
-                                          child: Row(
-                                            children: [
-                                              SizedBox(
-                                                width: 20,
-                                                height: 20,
-                                                child: Checkbox(
-                                                  side: const BorderSide(
-                                                    color: Color(0xFF030744),
-                                                    width: 2,
-                                                  ),
-                                                  activeColor: const Color(
-                                                    0xFF007BFF,
-                                                  ),
-                                                  checkColor: Colors.white,
-                                                  value: !useGoogleFlow,
-                                                  onChanged: (value) {
-                                                    FocusManager
-                                                        .instance.primaryFocus
-                                                        ?.unfocus();
-                                                    vm.passwordTEC.clear();
-                                                    vm.phoneTEC.clear();
-                                                    setState(
-                                                      () {
-                                                        isTourist =
-                                                            !useGoogleFlow;
-                                                      },
-                                                    );
+                                        );
+                                      },
+                                      borderRadius: 6,
+                                      mainColor: Colors.transparent,
+                                      isTransparentColor: true,
+                                      useDefaultHoverColor: false,
+                                      interactionColor: const Color(0x14030744),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: Checkbox(
+                                              side: const BorderSide(
+                                                color: Color(0xFF030744),
+                                                width: 2,
+                                              ),
+                                              activeColor: const Color(
+                                                0xFF007BFF,
+                                              ),
+                                              checkColor: Colors.white,
+                                              value: !useGoogleFlow,
+                                              onChanged: (value) {
+                                                FocusManager
+                                                    .instance.primaryFocus
+                                                    ?.unfocus();
+                                                vm.passwordTEC.clear();
+                                                vm.phoneTEC.clear();
+                                                setState(
+                                                  () {
+                                                    isTourist = !useGoogleFlow;
                                                   },
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              const Text(
-                                                "Use 🇵🇭 Phone",
-                                                textAlign: TextAlign.center,
-                                                style: TextStyle(
-                                                  height: 1,
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w400,
-                                                  color: Color(0xFF030744),
-                                                ),
-                                              ),
-                                            ],
+                                                );
+                                              },
+                                            ),
                                           ),
-                                        ),
-                                  const Expanded(child: SizedBox.shrink()),
+                                          const SizedBox(width: 8),
+                                          const Text(
+                                            "Use 🇵🇭 Phone",
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              height: 1,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w400,
+                                              color: Color(0xFF030744),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   WidgetButton(
                                     onTap: () {
                                       if (!useGoogleFlow) {

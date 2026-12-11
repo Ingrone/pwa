@@ -103,6 +103,7 @@ class WidgetButton extends StatefulWidget {
   final bool disableGestureDetection;
   final bool suppressInteraction;
   final Color? interactionColor;
+  final MouseCursor mouseCursor;
 
   static void _null() {}
 
@@ -120,6 +121,7 @@ class WidgetButton extends StatefulWidget {
     this.disableGestureDetection = false,
     this.suppressInteraction = false,
     this.interactionColor,
+    this.mouseCursor = MouseCursor.defer,
   });
 
   @override
@@ -140,6 +142,7 @@ class _WidgetButtonState extends State<WidgetButton> {
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
+      cursor: widget.mouseCursor,
       onEnter: (_) => _isHovered.value = true,
       onExit: (_) => _isHovered.value = false,
       child: GestureDetector(

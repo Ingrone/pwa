@@ -2,6 +2,7 @@ import 'dart:convert';
 export 'browser_utils.dart';
 export 'location_helper.dart';
 import 'package:get/get.dart';
+import 'package:flutter/foundation.dart';
 import 'package:pwa/utils/data.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -33,22 +34,27 @@ void showPermissionSettingsDialog({
   );
 }
 
-Future<void> openFacebookSupportChannel() async {
-  final facebookAppUri = Uri.parse(
-    "fb://facewebmodal/f?href=${Uri.encodeComponent(facebookSupportUrl)}",
-  );
-  final facebookWebUri = Uri.parse(facebookSupportUrl);
-  final smsUri = Uri.parse(smsSupportUrl);
+Future<void> openFacebookSupportChannel({
+  String facebookUrl = facebookSupportUrl,
+  String smsUrl = smsSupportUrl,
+}) async {
+  final facebookWebUri = Uri.parse(facebookUrl);
+  final smsUri = Uri.parse(smsUrl);
 
-  try {
-    if (await canLaunchUrl(facebookAppUri) &&
-        await launchUrl(
-          facebookAppUri,
-          mode: LaunchMode.externalApplication,
-        )) {
-      return;
-    }
-  } catch (_) {}
+  if (!kIsWeb) {
+    final facebookAppUri = Uri.parse(
+      "fb://facewebmodal/f?href=${Uri.encodeComponent(facebookUrl)}",
+    );
+    try {
+      if (await canLaunchUrl(facebookAppUri) &&
+          await launchUrl(
+            facebookAppUri,
+            mode: LaunchMode.externalApplication,
+          )) {
+        return;
+      }
+    } catch (_) {}
+  }
 
   try {
     if (await launchUrl(
@@ -78,7 +84,29 @@ Future<void> showFacebookSupportDialog(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.8),
     useSafeArea: false,
+    builder: (_) => buildFacebookSupportDialog(
+      title: title,
+      showRequestCancellation: showRequestCancellation,
+      onRequestCancellation: onRequestCancellation,
+    ),
+  );
+}
+
+Widget buildFacebookSupportDialog({
+  required String title,
+  String? subtitle,
+  Widget? leading,
+  String facebookUrl = facebookSupportUrl,
+  String smsUrl = smsSupportUrl,
+  String telUrl = telSupportUrl,
+  bool useRestaurantLabels = false,
+  bool showRequestCancellation = false,
+  Future<void> Function()? onRequestCancellation,
+  VoidCallback? onClose,
+}) {
+  return Builder(
     builder: (context) {
+      final close = onClose ?? () => Navigator.of(context).pop();
       return Dialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.symmetric(
@@ -113,7 +141,9 @@ Future<void> showFacebookSupportDialog(
                   children: [
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.fromLTRB(20, 4, 6, 6),
+                      padding: leading == null
+                          ? const EdgeInsets.fromLTRB(20, 4, 6, 6)
+                          : const EdgeInsets.fromLTRB(20, 8, 6, 14),
                       decoration: const BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.only(
@@ -121,43 +151,74 @@ Future<void> showFacebookSupportDialog(
                           topRight: Radius.circular(20),
                         ),
                       ),
-                      child: Column(
+                      child: Row(
+                        crossAxisAlignment: leading == null
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  title,
-                                  style: const TextStyle(
-                                    height: 1.05,
-                                    fontSize: 18,
-                                    fontFamily: "Inter",
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF030744),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              SizedBox(
-                                width: 44,
-                                height: 44,
-                                child: WidgetButton(
-                                  onTap: () => Navigator.of(context).pop(),
-                                  mainColor: Colors.transparent,
-                                  isTransparentColor: true,
-                                  useDefaultHoverColor: false,
-                                  interactionColor: const Color(0x14030744),
-                                  borderRadius: 1000,
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.close,
-                                      size: 28,
-                                      color: Color(0xFF030744),
+                          Expanded(
+                            child: Padding(
+                              padding:
+                                  EdgeInsets.only(top: leading == null ? 0 : 6),
+                              child: Row(
+                                children: [
+                                  if (leading != null) ...[
+                                    leading,
+                                    const SizedBox(width: 12),
+                                  ],
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          title,
+                                          style: TextStyle(
+                                            height:
+                                                subtitle == null ? 1.05 : 1.15,
+                                            fontSize:
+                                                subtitle == null ? 18 : 20,
+                                            fontFamily: "Inter",
+                                            fontWeight: FontWeight.w700,
+                                            color: const Color(0xFF030744),
+                                          ),
+                                        ),
+                                        if (subtitle != null)
+                                          Text(
+                                            subtitle,
+                                            style: const TextStyle(
+                                              height: 1.15,
+                                              fontSize: 13,
+                                              color: Color(0xFF535677),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: WidgetButton(
+                              onTap: close,
+                              mainColor: Colors.transparent,
+                              isTransparentColor: true,
+                              useDefaultHoverColor: false,
+                              interactionColor: const Color(0x14030744),
+                              borderRadius: 1000,
+                              child: const Center(
+                                child: Icon(
+                                  Icons.close,
+                                  size: 28,
+                                  color: Color(0xFF030744),
                                 ),
                               ),
-                            ],
+                            ),
                           ),
                         ],
                       ),
@@ -167,22 +228,29 @@ Future<void> showFacebookSupportDialog(
                       child: Column(
                         children: [
                           _supportDialogButton(
-                            label: "Message us on Facebook",
+                            label: useRestaurantLabels
+                                ? "Message on Facebook"
+                                : "Message us on Facebook",
                             icon: Icons.facebook,
                             onTap: () async {
-                              Navigator.of(context).pop();
-                              await openFacebookSupportChannel();
+                              close();
+                              await openFacebookSupportChannel(
+                                facebookUrl: facebookUrl,
+                                smsUrl: smsUrl,
+                              );
                             },
                           ),
                           const SizedBox(height: 10),
                           _supportDialogButton(
-                            label: "Send us a message",
+                            label: useRestaurantLabels
+                                ? "Send a message"
+                                : "Send us a message",
                             icon: Icons.sms,
                             onTap: () async {
-                              Navigator.of(context).pop();
+                              close();
                               try {
                                 await launchUrl(
-                                  Uri.parse(smsSupportUrl),
+                                  Uri.parse(smsUrl),
                                   mode: LaunchMode.externalApplication,
                                 );
                               } catch (_) {}
@@ -190,13 +258,15 @@ Future<void> showFacebookSupportDialog(
                           ),
                           const SizedBox(height: 10),
                           _supportDialogButton(
-                            label: "Contact us",
+                            label: useRestaurantLabels
+                                ? "Contact"
+                                : "Contact us",
                             icon: Icons.call,
                             onTap: () async {
-                              Navigator.of(context).pop();
+                              close();
                               try {
                                 await launchUrl(
-                                  Uri.parse(telSupportUrl),
+                                  Uri.parse(telUrl),
                                   mode: LaunchMode.externalApplication,
                                 );
                               } catch (_) {}
@@ -212,7 +282,7 @@ Future<void> showFacebookSupportDialog(
                                   icon: Icons.cancel,
                                   color: Colors.red,
                                   onTap: () async {
-                                    Navigator.of(context).pop();
+                                    close();
                                     await onRequestCancellation?.call();
                                   },
                                 ),

@@ -37,10 +37,6 @@ class SplashViewModel extends BaseViewModel {
     if (AuthService.isLoggedIn()) {
       await firebaseReadyFuture;
     }
-    isAdSeen = StorageService.prefs?.getBool("is_ad_seen") ??
-        !AuthService.isLoggedIn();
-    isAd1Seen = StorageService.prefs?.getBool("is_ad_1_seen") ??
-        !AuthService.isLoggedIn();
     unawaited(_runBackgroundBootstrap());
     await goToNextPage();
   }

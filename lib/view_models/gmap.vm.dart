@@ -51,7 +51,7 @@ class GMapViewModel extends BaseViewModel {
   ValueNotifier<bool> clearPickupDisplay = ValueNotifier(false);
   ValueNotifier<bool> showBottomUi = ValueNotifier(false);
   ValueNotifier<bool> showMapLoadingIndicator = ValueNotifier(false);
-  ValueNotifier<bool> showPartnerButtons = ValueNotifier(false);
+  ValueNotifier<bool> showServicesButton = ValueNotifier(false);
   bool get isMapInteractionLocked => isLoading || _isResolvingCameraMove;
   bool get isCameraMovePending => _isCameraMovePending;
   bool _hasActivatedBottomUi = false;
@@ -90,12 +90,12 @@ class GMapViewModel extends BaseViewModel {
     if (showMapLoadingIndicator.value != nextLoading) {
       showMapLoadingIndicator.value = nextLoading;
     }
-    final nextPartners = _hasActivatedBottomUi &&
+    final nextServices = _hasActivatedBottomUi &&
         !_isCameraMovePending &&
         !isLoading &&
         !isInitializing;
-    if (showPartnerButtons.value != nextPartners) {
-      showPartnerButtons.value = nextPartners;
+    if (showServicesButton.value != nextServices) {
+      showServicesButton.value = nextServices;
     }
   }
 
@@ -106,8 +106,8 @@ class GMapViewModel extends BaseViewModel {
     _debounce?.cancel();
     _debounce = null;
     isLoading = false;
-    if (showPartnerButtons.value != false) {
-      showPartnerButtons.value = false;
+    if (showServicesButton.value != false) {
+      showServicesButton.value = false;
     }
     final shouldPreservePickup = dropoffAddress != null;
     if (clearPickupDisplay.value != !shouldPreservePickup) {
@@ -278,7 +278,7 @@ class GMapViewModel extends BaseViewModel {
     clearPickupDisplay.dispose();
     showBottomUi.dispose();
     showMapLoadingIndicator.dispose();
-    showPartnerButtons.dispose();
+    showServicesButton.dispose();
     _map = null;
     super.dispose();
   }

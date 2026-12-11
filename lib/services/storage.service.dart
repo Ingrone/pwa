@@ -1,6 +1,8 @@
 import 'package:rx_shared_preferences/rx_shared_preferences.dart';
 
 class StorageService {
+  static const travailDeviceIdKey = 'travailDeviceId';
+
   static SharedPreferences? prefs;
   static RxSharedPreferences? rxPrefs;
 

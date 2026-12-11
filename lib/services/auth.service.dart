@@ -153,8 +153,13 @@ class AuthService {
     if (Get.isDialogOpen == true) {
       Get.back();
     }
+    const deviceIdKey = StorageService.travailDeviceIdKey;
+    final deviceId = StorageService.prefs?.getString(deviceIdKey);
     await StorageService.rxPrefs?.clear();
     await StorageService.prefs?.clear();
+    if (deviceId != null) {
+      await StorageService.prefs?.setString(deviceIdKey, deviceId);
+    }
     dropoffAddress = null;
     pickupAddress = null;
     currentUser = null;

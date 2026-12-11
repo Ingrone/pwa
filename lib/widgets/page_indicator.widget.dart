@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 class PageIndicatorWidget extends StatelessWidget {
   final int count;
   final int currentIndex;
+  final int activeCount;
   final double spacing;
   final double activeSize;
   final double inactiveSize;
@@ -12,6 +13,7 @@ class PageIndicatorWidget extends StatelessWidget {
   const PageIndicatorWidget({
     this.count = 1,
     this.currentIndex = 0,
+    this.activeCount = 1,
     this.spacing = 2.5,
     this.activeSize = 8,
     this.inactiveSize = 6,
@@ -27,13 +29,15 @@ class PageIndicatorWidget extends StatelessWidget {
       children: List.generate(
         count,
         (index) {
+          final active =
+              index >= currentIndex && index < currentIndex + activeCount;
           return Container(
             margin: EdgeInsets.symmetric(horizontal: spacing),
             child: Container(
-              width: currentIndex == index ? activeSize : inactiveSize,
-              height: currentIndex == index ? activeSize : inactiveSize,
+              width: active ? activeSize : inactiveSize,
+              height: active ? activeSize : inactiveSize,
               decoration: BoxDecoration(
-                color: currentIndex == index ? activeColor : inactiveColor,
+                color: active ? activeColor : inactiveColor,
                 borderRadius: BorderRadius.circular(6.0),
               ),
             ),

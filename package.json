@@ -9,6 +9,7 @@
     "kill-all": "node scripts/kill-all.cjs",
     "release": "node scripts/release.cjs",
     "release:web": "node scripts/release.cjs web",
+    "travail:uat": "node scripts/travail-uat-relay.cjs",
     "release:apk": "node scripts/release.cjs apk",
     "release:ios": "node scripts/release.cjs ios"
   },

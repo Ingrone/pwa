@@ -12,12 +12,14 @@ class WebViewWidget extends StatefulWidget {
     required this.title,
     this.isFromWallet = false,
     required this.selectedUrl,
+    this.trailing,
     super.key,
   });
 
   final String title;
   final bool isFromWallet;
   final Uri selectedUrl;
+  final Widget? trailing;
 
   @override
   WebViewWidgetState createState() => WebViewWidgetState();
@@ -123,6 +125,7 @@ class WebViewWidgetState extends State<WebViewWidget> {
             color: Color(0xFF030744),
           ),
         ),
+        actions: [if (widget.trailing != null) widget.trailing!],
       ),
       body: Stack(
         children: [
