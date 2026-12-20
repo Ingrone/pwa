@@ -335,7 +335,9 @@ class AlertService {
     double? originalFare,
     double? newBaseFare,
     double? displayedPickupFee,
+    bool isFareEstimate = false,
     required FutureOr<void> Function() onAccept,
+    String? Function(double)? paymentError,
     VoidCallback? onCancel,
   }) {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -348,14 +350,18 @@ class AlertService {
         return PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, result) async {},
-          child: _DriverDistantDialog(
-            availableDriver: availableDriver,
-            totalAmountListenable: totalAmountListenable,
-            originalFare: originalFare,
-            newBaseFare: newBaseFare,
-            displayedPickupFee: displayedPickupFee,
-            onAccept: onAccept,
-            onCancel: onCancel,
+          child: ScaffoldMessenger(
+            child: _DriverDistantDialog(
+              availableDriver: availableDriver,
+              totalAmountListenable: totalAmountListenable,
+              originalFare: originalFare,
+              newBaseFare: newBaseFare,
+              displayedPickupFee: displayedPickupFee,
+              isFareEstimate: isFareEstimate,
+              onAccept: onAccept,
+              paymentError: paymentError,
+              onCancel: onCancel,
+            ),
           ),
         );
       },
@@ -460,7 +466,9 @@ class _DriverDistantDialog extends StatefulWidget {
     this.originalFare,
     this.newBaseFare,
     this.displayedPickupFee,
+    this.isFareEstimate = false,
     required this.onAccept,
+    this.paymentError,
     this.onCancel,
   });
 
@@ -469,7 +477,9 @@ class _DriverDistantDialog extends StatefulWidget {
   final double? originalFare;
   final double? newBaseFare;
   final double? displayedPickupFee;
+  final bool isFareEstimate;
   final FutureOr<void> Function() onAccept;
+  final String? Function(double)? paymentError;
   final VoidCallback? onCancel;
 
   @override
@@ -564,10 +574,6 @@ class _DriverDistantDialogState extends State<_DriverDistantDialog> {
   }
 
   void _showValidationSnackBar(String message) {
-    final context = Get.context;
-    if (context == null) {
-      return;
-    }
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -657,7 +663,7 @@ class _DriverDistantDialogState extends State<_DriverDistantDialog> {
                                     ),
                                     SizedBox(height: isCompact ? 16 : 20),
                                     Text(
-                                      "Ka-TODA, the nearest driver is $pickupKm km away. An additional fare of ₱$pickupFee will apply for picking you up. The new fare will be ₱$updatedFare.",
+                                      "Ka-TODA, the nearest driver is $pickupKm km away. An additional fare of ₱$pickupFee will apply for picking you up. The new ${widget.isFareEstimate ? 'estimated fare is' : 'fare will be'} ₱$updatedFare.",
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
                                         height: 1.4,
@@ -677,7 +683,9 @@ class _DriverDistantDialogState extends State<_DriverDistantDialog> {
                                     SizedBox(height: tileSpacing),
                                     _DriverDistantMetricTile(
                                       icon: Icons.description,
-                                      label: "Initial Fare",
+                                      label: widget.isFareEstimate
+                                          ? "Initial Estimate"
+                                          : "Initial Fare",
                                       value:
                                           "${formatBookingFare(originalFare)} pesos",
                                     ),
@@ -690,7 +698,9 @@ class _DriverDistantDialogState extends State<_DriverDistantDialog> {
                                     SizedBox(height: tileSpacing),
                                     _DriverDistantMetricTile(
                                       icon: Icons.warning,
-                                      label: "New Fare",
+                                      label: widget.isFareEstimate
+                                          ? "New Estimate"
+                                          : "New Fare",
                                       value: "$updatedFare pesos",
                                       containerColor: Colors.red,
                                     ),
@@ -781,6 +791,7 @@ class _DriverDistantDialogState extends State<_DriverDistantDialog> {
                                       fontWeight: FontWeight.bold,
                                     ),
                                     onTap: () async {
+                                      if (_submitting) return;
                                       if (_secondsLeft > 0) {
                                         _showValidationSnackBar(
                                           "Take time to read. Please try again after $_secondsLeft second${_secondsLeft == 1 ? "" : "s"}!",
@@ -791,6 +802,13 @@ class _DriverDistantDialogState extends State<_DriverDistantDialog> {
                                         _showValidationSnackBar(
                                           "Please confirm that you're aware the driver is distant and accept the additional fare voluntarily.",
                                         );
+                                        return;
+                                      }
+                                      final error = widget.paymentError?.call(
+                                        newBaseFare + pickupFeeValue,
+                                      );
+                                      if (error != null) {
+                                        _showValidationSnackBar(error);
                                         return;
                                       }
                                       setState(() {

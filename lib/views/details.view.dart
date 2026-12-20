@@ -10,6 +10,7 @@ import 'package:pwa/constants/images.dart';
 import 'package:pinch_zoom/pinch_zoom.dart';
 import 'package:pwa/views/chat.view.dart';
 import 'package:pwa/models/order.model.dart';
+import 'package:pwa/models/service_option.dart';
 import 'package:pwa/models/address.model.dart';
 import 'package:pwa/utils/map_layers.dart';
 import 'package:pwa/utils/map_types.dart' as gmaps;
@@ -487,7 +488,7 @@ class _DetailsViewState extends State<DetailsView> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Text(
-                              "#${widget.order.id}",
+                              "${widget.order.id}",
                               style: const TextStyle(
                                 height: 1,
                                 fontSize: 25,
@@ -728,7 +729,7 @@ class _DetailsViewState extends State<DetailsView> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    "${capitalizeWords(widget.order.driver?.vehicle?.vehicleType?.name, alt: "Failed")} Booking",
+                                    "${ServiceOption.fromOrder(widget.order).label} Booking",
                                     style: const TextStyle(
                                       height: 1,
                                       fontSize: 14,

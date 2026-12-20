@@ -21,9 +21,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pwa/models/api_response.model.dart';
 
 class LoginViewModel extends BaseViewModel {
-  LoginViewModel({this.onLoginSuccess});
-
-  final VoidCallback? onLoginSuccess;
   TaxiRequest taxiRequest = TaxiRequest();
   AuthRequest authRequest = AuthRequest();
   var phoneTEC = TextEditingController();
@@ -156,11 +153,6 @@ class LoginViewModel extends BaseViewModel {
         // Location sync is best-effort after login.
       }
       AlertService().stopLoading(forceStop: true);
-      final onSuccess = onLoginSuccess;
-      if (onSuccess != null) {
-        onSuccess();
-        return;
-      }
       Navigator.pushAndRemoveUntil(
         Get.context!,
         PageRouteBuilder(

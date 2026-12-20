@@ -6,6 +6,63 @@ Coupon couponFromJson(String str) => Coupon.fromJson(json.decode(str));
 
 String couponToJson(Coupon data) => json.encode(data.toJson());
 
+typedef CouponTrip = ({
+  double pickupLat,
+  double pickupLng,
+  double dropoffLat,
+  double dropoffLng,
+});
+
+extension CouponCoordinates on CouponTrip {
+  bool get isUsable {
+    bool valid(double lat, double lng) =>
+        lat.abs() <= 90 && lng.abs() <= 180 && (lat != 0 || lng != 0);
+    return valid(pickupLat, pickupLng) &&
+        valid(dropoffLat, dropoffLng) &&
+        (pickupLat != dropoffLat || pickupLng != dropoffLng);
+  }
+
+  Map<String, double> get query => {
+        'pickup_lat': pickupLat,
+        'pickup_lng': pickupLng,
+        'dropoff_lat': dropoffLat,
+        'dropoff_lng': dropoffLng,
+      };
+}
+
+class CouponArea {
+  const CouponArea(this.id, this.name);
+  final int? id;
+  final String name;
+
+  static List<CouponArea> fromList(dynamic raw) => [
+        if (raw is List)
+          for (final area in raw.whereType<Map>())
+            CouponArea(
+                parseInt(area['id'], 'id'), area['name']?.toString() ?? ''),
+      ];
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+class CouponCheckException implements Exception {
+  const CouponCheckException(this.message,
+      {this.status, this.errorCode, this.areas = const []});
+  final String message;
+  final int? status;
+  final String? errorCode;
+  final List<CouponArea> areas;
+
+  @override
+  String toString() => message;
+}
+
+bool? _flag(dynamic value) => switch (value) {
+      true || 1 || '1' || 'true' => true,
+      false || 0 || '0' || 'false' => false,
+      _ => null,
+    };
+
 class Coupon {
   final int? id;
   final int? vendorTypeId;
@@ -24,7 +81,27 @@ class Coupon {
   final DateTime? updatedAt;
   final String? formattedExpiresOn;
 
+  final int? timesPerDay;
+  final List<int> couponAreaIds;
+  final List<CouponArea> areas;
+  final bool? allowRide;
+  final bool? allowPautos;
+  final bool? allowDelivery;
+  final bool? areaRestricted;
+  final bool? areaValid;
+  final String? areaMatch;
+  final String? areaMessage;
   const Coupon({
+    this.timesPerDay,
+    this.couponAreaIds = const [],
+    this.areas = const [],
+    this.allowRide,
+    this.allowPautos,
+    this.allowDelivery,
+    this.areaRestricted,
+    this.areaValid,
+    this.areaMatch,
+    this.areaMessage,
     this.id,
     this.vendorTypeId,
     this.code,
@@ -47,6 +124,20 @@ class Coupon {
     if (json == null) return const Coupon();
 
     return Coupon(
+      areaMessage: json['area_message']?.toString(),
+      areaMatch: json['area_match']?.toString(),
+      areaValid: _flag(json['area_valid']),
+      areaRestricted: _flag(json['area_restricted']),
+      allowDelivery: _flag(json['allow_delivery']),
+      allowPautos: _flag(json['allow_pautos']),
+      allowRide: _flag(json['allow_ride']),
+      areas: CouponArea.fromList(json['areas']),
+      couponAreaIds: [
+        if (json['coupon_area_ids'] is List)
+          for (final id in json['coupon_area_ids'])
+            if (int.tryParse('$id') case final int parsed) parsed
+      ],
+      timesPerDay: parseInt(json['times_per_day'], 'times_per_day'),
       id: parseInt(json["id"], "id"),
       vendorTypeId: parseInt(json["vendor_type_id"], "vendor_type_id"),
       code: parseString(json["code"], "code"),
@@ -58,9 +149,9 @@ class Coupon {
       percentage: parseInt(json["percentage"], "percentage"),
       expiresOn: parseDateTime(json["expires_on"], "expires_on"),
       times: json["times"],
-      expired: parseBool(json["expired"], "expired"),
+      expired: _flag(json["expired"]),
       useLeft: parseInt(json["use_left"], "use_left"),
-      isActive: parseBool(json["is_active"], "is_active"),
+      isActive: _flag(json["is_active"]),
       createdAt: parseDateTime(json["created_at"], "created_at"),
       updatedAt: parseDateTime(json["updated_at"], "updated_at"),
       formattedExpiresOn:
@@ -69,6 +160,16 @@ class Coupon {
   }
 
   Map<String, dynamic> toJson() => {
+        'times_per_day': timesPerDay,
+        'coupon_area_ids': couponAreaIds,
+        'areas': areas.map((area) => area.toJson()).toList(),
+        'allow_ride': allowRide,
+        'allow_pautos': allowPautos,
+        'allow_delivery': allowDelivery,
+        'area_restricted': areaRestricted,
+        'area_valid': areaValid,
+        'area_match': areaMatch,
+        'area_message': areaMessage,
         "id": id,
         "vendor_type_id": vendorTypeId,
         "code": code,

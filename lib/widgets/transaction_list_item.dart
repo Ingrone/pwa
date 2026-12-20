@@ -3,7 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:pwa/models/load_transaction.model.dart';
+import 'package:pwa/utils/booking_text.dart';
 import 'package:pwa/utils/functions.dart';
+import 'package:pwa/utils/load_text.dart';
 
 class TransactionListItem extends StatelessWidget {
   factory TransactionListItem({
@@ -11,13 +13,14 @@ class TransactionListItem extends StatelessWidget {
     Key? key,
   }) {
     final isCredit = isBool(transaction.isCredit);
-    final activity = _bookingActivity(transaction.reason);
+    final reason = _note(transaction.reason);
+    final activity = _bookingActivity(reason);
     return TransactionListItem._(
       key: key,
       type: activity?.$1 ?? (isCredit ? 'Credit' : 'Debit'),
       amount: transaction.amount ?? 0,
       isCredit: isCredit,
-      note: activity?.$2 ?? _loadNote(transaction.reason),
+      note: activity?.$2 ?? _loadNote(reason),
       createdAt: transaction.createdAt,
       status: _statusLabel(transaction.status),
       textColor: const Color(0xFF09244B),
@@ -49,9 +52,9 @@ class TransactionListItem extends StatelessWidget {
     final note = switch (entryType) {
       'pending_correction' when orderId != null =>
         transaction['payment_mode'] == 'load'
-            ? 'Booking #$orderId · Still in Wallet'
-            : 'Booking #$orderId',
-      'refunded' when orderId != null => 'Booking #$orderId',
+            ? 'Booking $orderId · Still in Wallet'
+            : 'Booking $orderId',
+      'refunded' when orderId != null => 'Booking $orderId',
       _ => activity?.$2 ?? originalNote,
     };
     return TransactionListItem._(
@@ -97,12 +100,12 @@ class TransactionListItem extends StatelessWidget {
     final value = text?.trim();
     return value == null || value.isEmpty || value.toLowerCase() == 'null'
         ? null
-        : value;
+        : formatLoadText(formatBookingReferences(value));
   }
 
   static (String, String)? _bookingActivity(String? reason) {
     final match = RegExp(
-      r'^(Partner Markup|(?:Load|Markup) Correction) for (Booking #\d+)$',
+      r'^(Partner Markup|(?:Load|Markup) Correction) for (Booking \d+)$',
       caseSensitive: false,
     ).firstMatch(reason?.trim() ?? '');
     if (match == null) return null;
@@ -113,19 +116,17 @@ class TransactionListItem extends StatelessWidget {
     return (type, match.group(2)!);
   }
 
-  static String? _loadNote(String? reason) {
-    final note = _note(reason);
+  static String? _loadNote(String? note) {
     if (note == null) return null;
 
     final normalized = note.toLowerCase();
-    if (normalized == 'topup' || normalized == 'top up') return 'Buy Load';
     if (normalized.contains('wallet transfer')) return 'Pasa Load';
     if (normalized == 'new booking' || normalized == 'booking (-)') {
       return 'Booking';
     }
 
     return note.replaceFirst(
-        RegExp(r'^New Booking (?=#)', caseSensitive: false), 'Booking ');
+        RegExp(r'^New Booking (?=\d)', caseSensitive: false), 'Booking ');
   }
 
   @override

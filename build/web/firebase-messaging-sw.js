@@ -40,8 +40,17 @@ function normalizeWhitespace(value) {
   return text.toLowerCase() === 'null' ? '' : text;
 }
 
+function formatBookingNotification(text) {
+  return normalizeWhitespace(text)
+    .replace(/ride booking/gi, 'booking')
+    .replace(/^(?:wallet\s+)?top[\s_-]*up(?=$|\s+via\s+|\s*[:(]|\s+[-–—]\s+)/i, 'Buy Load')
+    .replace(/\bplease top[ -]?up(?: your (?:toda load|wallet|balance))?(?=$|[.!?,]| or )/gi, 'Please buy load')
+    .replace(/\b(booking(?:\s+id)?(?:\s*:)?)\s*#\s*(\d+)\b/gi,
+      (_, label, id) => `${label} ${id}`);
+}
+
 function parseNotificationTitle(title) {
-  const parsed = normalizeWhitespace(title).replace(/ride booking/gi, 'booking');
+  const parsed = formatBookingNotification(title);
   const normalizedTitle = parsed.toLowerCase();
   if (normalizedTitle.includes('ride status update')) {
     notifDebug('web sw parse title matched ride status update', { raw: title });
@@ -52,7 +61,7 @@ function parseNotificationTitle(title) {
 }
 
 function parseNotificationBody(body) {
-  const parsed = normalizeWhitespace(body).replace(/ride booking/gi, 'booking');
+  const parsed = formatBookingNotification(body);
   notifDebug('web sw parse body', { raw: body, parsed });
   return parsed;
 }

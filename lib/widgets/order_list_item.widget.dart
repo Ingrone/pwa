@@ -6,6 +6,7 @@ import 'package:pwa/utils/data.dart';
 import 'package:flutter/material.dart';
 import 'package:pwa/utils/functions.dart';
 import 'package:pwa/models/order.model.dart';
+import 'package:pwa/models/service_option.dart';
 import 'package:pwa/view_models/home.vm.dart';
 import 'package:pwa/models/address.model.dart';
 import 'package:pwa/services/auth.service.dart';
@@ -190,90 +191,71 @@ class _OrderListItemState extends State<OrderListItem> {
             child: Column(
               children: [
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const SizedBox(width: 12),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF030744).withValues(alpha: 0.08),
-                        borderRadius: const BorderRadius.all(
-                          Radius.circular(4),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                          horizontal: 8,
-                        ),
-                        child: Text(
-                          "#${widget.order.id}",
-                          style: const TextStyle(
-                            height: 1,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF030744),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 4,
+                            horizontal: 8,
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Spacer(),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: orderStatusChipBackgroundColor(
-                          widget.order.status,
-                          reason: widget.order.reason,
-                        ),
-                        borderRadius: const BorderRadius.all(
-                          Radius.circular(4),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                          horizontal: 8,
-                        ),
-                        child: Text(
-                          () {
-                            final status = widget.order.status;
-                            if (status == "pending") {
-                              return "Searching";
-                            } else if (status == "preparing") {
-                              return "Waiting";
-                            } else if (status == "ready") {
-                              return "Arrived";
-                            } else if (status == "enroute") {
-                              return "Ongoing";
-                            } else if (status == "failed") {
-                              return "Failed";
-                            } else if (status == "cancelled") {
-                              if (widget.order.reason == "rebook") {
-                                return "Rebooked";
-                              } else if (widget.order.reason == "pass") {
-                                return "Passed";
-                              } else {
-                                return "Cancelled";
-                              }
-                            } else if (status == "delivered") {
-                              return "Completed";
-                            } else {
-                              return "Connecting";
-                            }
-                          }(),
-                          style: TextStyle(
-                            height: 1,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w400,
-                            color: orderStatusTextColor(
-                              widget.order.status,
-                              reason: widget.order.reason,
+                          decoration: BoxDecoration(
+                            color:
+                                const Color(0xFF030744).withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            "${widget.order.id} | ${ServiceOption.fromOrder(widget.order).label}",
+                            style: const TextStyle(
+                              height: 1,
+                              fontSize: 12,
+                              fontWeight: FontWeight.normal,
+                              color: Color(0xFF030744),
                             ),
                           ),
                         ),
-                      ),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: orderStatusChipBackgroundColor(
+                              widget.order.status,
+                              reason: widget.order.reason,
+                            ),
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(4),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 4,
+                              horizontal: 8,
+                            ),
+                            child: Text(
+                              orderStatusLabel(
+                                widget.order.status,
+                                reason: widget.order.reason,
+                              ),
+                              style: TextStyle(
+                                height: 1,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w400,
+                                color: orderStatusTextColor(
+                                  widget.order.status,
+                                  reason: widget.order.reason,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Row(

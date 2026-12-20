@@ -15,17 +15,6 @@ import 'package:pwa/models/api_response.model.dart';
 import 'package:pwa/models/available_driver.model.dart';
 
 class TaxiRequest extends HttpService {
-  String _normalizeCouponMessage(String message) {
-    return message
-        .replaceAll("Coupons", "Promo Codes")
-        .replaceAll("Coupon", "Promo Code")
-        .replaceAll("coupons", "promo codes")
-        .replaceAll("coupon", "promo code")
-        .replaceAll("code code", "code")
-        .replaceAll("codes code", "codes")
-        .replaceAll("code codes", "codes");
-  }
-
   Future<ApiResponse> locationAvailableRequest(
     double latitude,
     double longitude,
@@ -197,21 +186,42 @@ class TaxiRequest extends HttpService {
     }
   }
 
-  Future<Coupon> coupon(String code) async {
-    try {
-      final apiResult = await get(
-        "${Api.coupons}/$code",
-        queryParameters: {},
-      );
-      final apiResponse = ApiResponse.fromResponse(apiResult);
-      if (apiResponse.allGood) {
-        return Coupon.fromJson(apiResponse.body);
-      } else {
-        throw _normalizeCouponMessage(apiResponse.message);
-      }
-    } catch (e) {
-      throw _normalizeCouponMessage(e.toString());
+  Future<Coupon> coupon(String code, {required CouponTrip trip}) async {
+    if (!trip.isUsable) {
+      throw const CouponCheckException(
+          'Please confirm your pickup and drop-off.');
     }
+    final result = await get(
+      "${Api.coupons}/${Uri.encodeComponent(code.trim())}",
+      queryParameters: trip.query,
+    ).timeout(const Duration(seconds: 20),
+        onTimeout: () => throw const CouponCheckException(
+            'Promo check timed out. Please retry.'));
+    final response = ApiResponse.fromResponse(result);
+    final body = response.body;
+    if (!response.allGood) {
+      throw CouponCheckException(response.message,
+          status: response.code,
+          errorCode: body is Map ? body['error_code']?.toString() : null,
+          areas: CouponArea.fromList(body is Map ? body['areas'] : null));
+    }
+    if (body is! Map<String, dynamic> ||
+        body['code']?.toString().trim().toUpperCase() !=
+            code.trim().toUpperCase() ||
+        double.tryParse('${body['discount']}')?.isFinite != true) {
+      throw const CouponCheckException(
+          'Could not verify this promo. Please retry.');
+    }
+    final coupon = Coupon.fromJson(body);
+    if (coupon.areaValid == false ||
+        ((coupon.areaRestricted == true ||
+                coupon.couponAreaIds.isNotEmpty ||
+                coupon.areas.isNotEmpty) &&
+            coupon.areaValid != true)) {
+      throw CouponCheckException(coupon.areaMessage ??
+          'Could not verify this promo for your route. Please retry.');
+    }
+    return coupon;
   }
 
   Future<ApiResponse> placeNewOrderRequest({
@@ -221,6 +231,7 @@ class TaxiRequest extends HttpService {
       final apiResult = await post(
         Api.bookingSubmit,
         params,
+        jsonBooleanFields: const {'has_luggage'},
       );
       final apiResponse = ApiResponse.fromResponse(apiResult);
       return apiResponse;

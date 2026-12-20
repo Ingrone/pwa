@@ -29,6 +29,8 @@ class Order {
   String? code;
   String? couponCode;
   String? note;
+  bool? hasLuggage;
+  int? quantity;
   String? status;
   String? reason;
   String? formattedDate;
@@ -61,6 +63,8 @@ class Order {
     this.code,
     this.couponCode,
     this.note,
+    this.hasLuggage,
+    this.quantity,
     this.status,
     this.reason,
     this.formattedDate,
@@ -79,6 +83,8 @@ class Order {
     try {
       if (showParseText) {}
       final paymentMethod = json?["payment_method"];
+      final taxi = json?["taxi_order"];
+      final luggage = json?["has_luggage"] ?? taxi?["has_luggage"];
       return Order(
         id: parseInt(json?["id"], "id"),
         userId: parseInt(json?["user_id"], "user_id"),
@@ -106,7 +112,13 @@ class Order {
         type: parseString(json?["type"], "type"),
         code: parseString(json?["code"], "code"),
         couponCode: parseString(json?["coupon_code"], "coupon_code"),
-        note: parseString(json?["note"], "note"),
+        note: parseString(json?["note"] ?? taxi?["note"], "note"),
+        hasLuggage: switch (luggage) {
+          true || 1 || "1" || "true" => true,
+          false || 0 || "0" || "false" => false,
+          _ => null,
+        },
+        quantity: parseInt(json?["quantity"] ?? taxi?["quantity"], "quantity"),
         status: parseString(json?["status"], "status"),
         reason: parseString(json?["reason"], "reason"),
         formattedDate: parseString(json?["formatted_date"], "formatted_date"),
@@ -155,6 +167,8 @@ class Order {
         "code": code,
         "coupon_code": couponCode,
         "note": note,
+        if (hasLuggage != null) "has_luggage": hasLuggage,
+        if (quantity != null) "quantity": quantity,
         "status": status,
         "reason": reason,
         "formatted_date": formattedDate,
@@ -227,6 +241,13 @@ class Order {
   double visibleBaseFare({
     double fallbackMarkupAmount = 0,
   }) {
+    if (hasLuggageFee) {
+      final pickupFee =
+          taxiOrder?.pickupFee ?? taxiOrder?.tripDetails?.pickupChargeFee ?? 0;
+      return (visiblePayableFare(fallbackMarkupAmount: fallbackMarkupAmount) -
+              pickupFee)
+          .clamp(0.0, double.infinity);
+    }
     if (appearsToBeProviderGuestFare) {
       return visiblePayableFare(
         fallbackMarkupAmount: fallbackMarkupAmount,
@@ -238,6 +259,9 @@ class Order {
     }
     return total ?? 0;
   }
+
+  bool get hasLuggageFee =>
+      (taxiOrder?.luggageFee ?? taxiOrder?.tripDetails?.luggageFee ?? 0) > 0;
 
   String? get recordedPartnerBookingType {
     final bookingType =

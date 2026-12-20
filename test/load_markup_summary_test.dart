@@ -1,3 +1,4 @@
+import 'package:pwa/utils/booking_text.dart';
 import 'package:pwa/models/load_transaction.model.dart';
 import 'package:pwa/widgets/transaction_list_item.dart';
 import 'package:flutter/material.dart';
@@ -65,6 +66,36 @@ class _PartnerMarkupRequest extends LoadRequest {
 }
 
 void main() {
+  test('legacy payment labels use Buy Load in both transaction lists', () {
+    for (final reason in ['Top-up', 'TOP_UP', 'Wallet Top up', 'topup']) {
+      expect(
+          TransactionListItem(transaction: LoadTransaction(reason: reason))
+              .note,
+          'Buy Load');
+      expect(TransactionListItem.markup({'note': reason}).note, 'Buy Load');
+    }
+    expect(TransactionListItem.markup(const {'note': 'Top-up via GCash'}).note,
+        'Buy Load via GCash');
+    expect(formatBookingNotification('Top Up: ₱100'), 'Buy Load: ₱100');
+    expect(
+        formatBookingNotification('Please top up your wallet or select Cash.'),
+        'Please buy load or select Cash.');
+    expect(formatBookingNotification('https://example.com/top-up'),
+        'https://example.com/top-up');
+  });
+
+  test('booking references preserve other numbers and hashtags', () {
+    expect(formatBookingNotification('Ride Booking #123 at House #45'),
+        'booking 123 at House #45');
+    expect(formatBookingReferences('Booking ID: #007, Booking#89 #promo'),
+        'Booking ID: 007, Booking 89 #promo');
+    expect(formatBookingReferences('Booking 123'), 'Booking 123');
+    expect(
+        TransactionListItem(
+                transaction: LoadTransaction(reason: 'New Booking #123'))
+            .note,
+        'Booking 123');
+  });
 
   testWidgets('markup displays the transaction date and supports older entries',
       (tester) async {
@@ -148,11 +179,11 @@ void main() {
     expect(find.text('Buy Load'), findsOneWidget);
     expect(find.text('Correction'), findsOneWidget);
     expect(find.text('+₱50'), findsOneWidget);
-    expect(find.text('Booking #7002'), findsOneWidget);
+    expect(find.text('Booking 7002'), findsOneWidget);
     expect(find.text('12/06/2026 - 7:33 AM'), findsOneWidget);
     expect(find.text('Partner Markup'), findsOneWidget);
     expect(find.text('-₱50'), findsOneWidget);
-    expect(find.text('Booking #7004'), findsOneWidget);
+    expect(find.text('Booking 7004'), findsOneWidget);
     expect(find.text('12/06/2026 - 7:30 AM'), findsOneWidget);
     expect(find.textContaining('Partner Markup for Booking'), findsNothing);
   });
@@ -189,8 +220,8 @@ void main() {
     expect(find.text('Booking Credit'), findsOneWidget);
     expect(find.text('Correction'), findsNWidgets(2));
     expect(find.text('Pending +₱15'), findsOneWidget);
-    expect(find.text('Booking #7003'), findsOneWidget);
-    expect(find.text('Booking #7002'), findsNWidgets(2));
+    expect(find.text('Booking 7003'), findsOneWidget);
+    expect(find.text('Booking 7002'), findsNWidgets(2));
     expect(find.textContaining('· Cash'), findsNothing);
     expect(find.textContaining('· Load'), findsNothing);
     expect(find.textContaining('Markup Correction for'), findsNothing);

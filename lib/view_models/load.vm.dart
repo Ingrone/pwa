@@ -152,10 +152,12 @@ class LoadViewModel extends BaseViewModel {
     }
   }
 
-  getLoadBalance() async {
+  Future<void> getLoadBalance() async {
+    final request = beginBalanceRequest();
     setBusy(true);
     try {
-      gLoad = await loadRequest.loadBalanceRequest();
+      final balance = await loadRequest.loadBalanceRequest();
+      publishBalance(request, balance);
       Get.forceAppUpdate();
     } catch (_) {}
     setBusy(false);

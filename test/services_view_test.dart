@@ -1,25 +1,31 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:carousel_slider/carousel_slider.dart';
-import 'package:dio/dio.dart' as dio;
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:pwa/constants/images.dart';
+import 'package:pwa/constants/strings.dart';
+import 'package:pwa/models/address.model.dart';
 import 'package:pwa/models/banner.dart' as promo;
+import 'package:pwa/models/coordinates.model.dart';
 import 'package:pwa/models/user.model.dart';
-import 'package:pwa/requests/travail.request.dart';
+import 'package:pwa/models/vehicle_type.model.dart';
 import 'package:pwa/services/auth.service.dart';
-import 'package:pwa/services/storage.service.dart';
-import 'package:pwa/views/login.view.dart';
+import 'package:pwa/utils/data.dart' show versionCode;
+import 'package:pwa/view_models/home.vm.dart';
 import 'package:pwa/views/services.view.dart';
 import 'package:pwa/widgets/button.widget.dart';
 import 'package:pwa/widgets/network_image.widget.dart';
 import 'package:pwa/widgets/page_indicator.widget.dart';
-import 'package:rx_shared_preferences/rx_shared_preferences.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
+const _destinationFill = Color(0xFFEAF1FE);
 const _blueDot = Color(0xFF007BFF);
 
 class _RecordingUrlLauncher extends UrlLauncherPlatform {
@@ -77,42 +83,110 @@ Iterable<Color?> _promoDotColors(WidgetTester tester) {
       .map((dot) => (dot.decoration as BoxDecoration).color);
 }
 
+Finder _imageFill() => find.byWidgetPredicate(
+      (widget) => widget is ColoredBox && widget.color == _destinationFill,
+    );
+
 void main() {
-  test('Explore reuses its device ID and requests a new launch URL', () async {
+  test('iOS review mode hides More Services and restores vehicle labels', () {
+    final previousPlatform = debugDefaultTargetPlatformOverride;
+    final previousSettings = AppStrings.homeSettingsObject;
+    final previousBuild = versionCode;
     SharedPreferences.setMockInitialValues({});
-    final originalPrefs = StorageService.prefs;
-    final originalRxPrefs = StorageService.rxPrefs;
-    StorageService.prefs = null;
+    final vm = HomeViewModel();
     addTearDown(() {
-      StorageService.prefs = originalPrefs;
-      StorageService.rxPrefs = originalRxPrefs;
+      vm.dispose();
+      debugDefaultTargetPlatformOverride = previousPlatform;
+      AppStrings.homeSettingsObject = previousSettings;
+      versionCode = previousBuild;
     });
-    final deviceIds = <String>[];
-    final request = TravailRequest(relay: 'http://127.0.0.1:8001');
-    addTearDown(() => request.dio.close(force: true));
-    request.dio.interceptors.add(dio.InterceptorsWrapper(
-      onRequest: (options, handler) {
-        expect(options.uri.toString(),
-            'http://127.0.0.1:8001/explore/travail/launch');
-        deviceIds.add((options.data as Map)['deviceId'] as String);
-        handler.resolve(dio.Response(
-          requestOptions: options,
-          statusCode: 200,
-          data: {
-            'launchUrl':
-                'https://travail-uat.web.app/?sessionId=session-${deviceIds.length}',
-          },
-        ));
-      },
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    versionCode = '71';
+    AppStrings.homeSettingsObject = {'disable_ibn': 71};
+    expect(vm.canOpenServices, isFalse);
+    final vehicle = VehicleType(name: 'tricycle', maxSeat: 4);
+    for (final service in ServiceOption.values.where((s) => s.canBook)) {
+      expect(vm.homeBookingLabels(vehicle, service),
+          (title: 'Tricycle', subtitle: '4 Seater'));
+    }
+    expect(
+        vm.homeBookingLabels(
+            VehicleType(name: 'mini cab', maxSeat: 3), ServiceOption.express),
+        (title: 'Mini Cab', subtitle: '3 Seater'));
+    AppStrings.homeSettingsObject = {'disable_ibn': '70', 'show_ad': false};
+    expect(vm.canOpenServices, isTrue);
+    for (final service in ServiceOption.values.where((s) => s.canBook)) {
+      expect(vm.homeBookingLabels(vehicle, service),
+          (title: service.label, subtitle: service.subtitle));
+    }
+  });
+
+  testWidgets('For You reserves the same rounded image space while loading',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pending = Completer<List<promo.Banner>>();
+    await tester.pumpWidget(MaterialApp(
+      home: ServicesView(promotions: pending.future),
     ));
+    final placeholder = tester.getRect(_imageFill());
+    expect(placeholder.size, const Size.square(360));
+    final clip =
+        find.ancestor(of: _imageFill(), matching: find.byType(ClipRRect));
+    expect(
+        tester.widget<ClipRRect>(clip).borderRadius, BorderRadius.circular(8));
+    expect(
+        tester
+            .widget<WidgetButton>(find.widgetWithText(WidgetButton, 'Express'))
+            .mainColor,
+        _destinationFill);
+    pending.complete(_promotionsWithArtwork());
+    await tester.pumpAndSettle();
+    final first = _promoImage('PPC TODA');
+    expect(tester.getRect(first), placeholder);
+    expect(tester.getRect(find.descendant(of: first, matching: _imageFill())),
+        placeholder);
+  });
 
-    final firstUrl = await request.createLaunchUrl();
-    final secondUrl = await request.createLaunchUrl();
+  test('Eat Out matches both words of either partner without changing Errands',
+      () {
+    for (final name in [
+      'Max & Bunny',
+      'MAX and Bunny SM',
+      'Sabie-Bakes BM Road'
+    ]) {
+      for (final place in [
+        Address(coordinates: Coordinates(9.74, 118.73), addressLine: name),
+        Address(coordinates: Coordinates(9.75, 118.74), featureName: name),
+      ]) {
+        expect(ServiceOption.express.forDropoff(place), ServiceOption.eatOut);
+        expect(ServiceOption.eatOut.forDropoff(place), ServiceOption.eatOut);
+        expect(ServiceOption.errands.forDropoff(place), ServiceOption.errands);
+      }
+    }
+    for (final name in [
+      'Max',
+      'Bunny',
+      'Sabie',
+      'Bakes',
+      'Max Bakes',
+      'Sabie Bunny',
+      'Maxwell Bunny',
+      'Sabie Bakeshop'
+    ]) {
+      final place =
+          Address(coordinates: Coordinates(9.74, 118.73), addressLine: name);
+      expect(ServiceOption.eatOut.forDropoff(place), ServiceOption.express);
+    }
+  });
 
-    expect(firstUrl.queryParameters['sessionId'], 'session-1');
-    expect(secondUrl.queryParameters['sessionId'], 'session-2');
-    expect(deviceIds, [deviceIds.first, deviceIds.first]);
-    expect(deviceIds.first, matches(RegExp(r'^[a-f0-9-]{36}$')));
+  test('Changing or clearing a restaurant drop-off resets only Eat Out', () {
+    final other = Address(coordinates: Coordinates(9.7805, 118.7505));
+    for (final dropoff in [other, null]) {
+      expect(ServiceOption.eatOut.forDropoff(dropoff), ServiceOption.express);
+      expect(ServiceOption.errands.forDropoff(dropoff), ServiceOption.errands);
+      expect(ServiceOption.express.forDropoff(dropoff), ServiceOption.express);
+    }
   });
 
   testWidgets('the header help button opens and closes the services guide', (
@@ -157,7 +231,11 @@ void main() {
     }
     expect(find.textContaining('up to 4 passengers'), findsOneWidget);
     expect(find.textContaining('everyday errands'), findsOneWidget);
-    expect(find.textContaining('local experiences'), findsOneWidget);
+    expect(
+      find.text('Our partners are getting ready to bring you exciting new '
+          'experiences. Stay tuned!'),
+      findsOneWidget,
+    );
     expect(find.textContaining('advance orders'), findsOneWidget);
     expect(find.textContaining('Swipe through For You'), findsNothing);
 
@@ -173,8 +251,6 @@ void main() {
   testWidgets('services adapt their columns and Express opens the map', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
-    await StorageService.getPrefs();
     await tester.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     ServicesSelection? selection;
@@ -215,8 +291,8 @@ void main() {
     const services = [
       ('Express', 'Exclusive Ride'),
       ('Errands', 'Pick & Drop'),
-      ('Explore', 'Stay & Tour'),
-      ('EatOut', 'Ride & Dine'),
+      ('Eat Out', 'Ride & Dine'),
+      ('Explore', 'Stay Tuned'),
     ];
     final tiles = [
       for (final (label, _) in services)
@@ -267,24 +343,51 @@ void main() {
     expect(tileWidths[1], greaterThan(tileWidths[0]));
     expect(tileWidths[1], tileWidths[2]);
     expect(tester.widget<Semantics>(tiles.first).properties.selected, isTrue);
-    expect(tester.widget<Semantics>(tiles[1]).properties.enabled, isFalse);
+    for (final (index, tile) in tiles.indexed) {
+      final button = tester.widget<WidgetButton>(
+        find.descendant(of: tile, matching: find.byType(WidgetButton)),
+      );
+      final decoration =
+          (button.child as Container).decoration as BoxDecoration;
+      expect(
+          decoration.border?.top.color,
+          index == 0
+              ? _blueDot
+              : const Color(0xFF030744).withValues(alpha: 0.15));
+    }
+    expect(tester.widget<Semantics>(tiles[1]).properties.enabled, isTrue);
     expect(tester.widget<Text>(find.text('Express')).style?.color,
         const Color(0xFF007BFF));
     expect(tester.widget<Text>(find.text('Errands')).style?.color,
         const Color(0xFF030744));
 
-    await tester.tap(find.text('Errands'));
-    await tester.pumpAndSettle();
-    if (TravailRequest.isConfigured) {
-      await tester.tap(find.text('Explore'));
-      await tester.pumpAndSettle();
-      expect(tester.widget<LoginView>(find.byType(LoginView)).returnToCaller,
-          isTrue);
-      Navigator.of(tester.element(find.byType(LoginView))).pop();
-      await tester.pumpAndSettle();
-    } else {
-      expect(tester.widget<Semantics>(tiles[2]).properties.enabled, isFalse);
+    expect(tester.widget<Semantics>(tiles[2]).properties.enabled, isTrue);
+    final explore = tester.widget<WidgetButton>(
+      find.widgetWithText(WidgetButton, 'Explore'),
+    );
+    expect(explore.suppressInteraction, isTrue);
+    expect(explore.mouseCursor, SystemMouseCursors.basic);
+    expect(tester.widget<Icon>(find.byIcon(ServiceOption.explore.icon)).color,
+        Colors.grey);
+    for (final text in ['Explore', 'Stay Tuned']) {
+      expect(tester.widget<Text>(find.text(text)).style?.color, Colors.grey);
     }
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore'));
+    await tester.pumpAndSettle();
+    final exploreNotice = find.text(
+      'Our partners are getting ready to bring you exciting new experiences. '
+      'Stay tuned!',
+    );
+    expect(exploreNotice, findsOneWidget);
+    expect(find.text('More to Explore'), findsOneWidget);
+    expect(find.byIcon(ServiceOption.explore.icon), findsNWidgets(2));
+    expect(find.byType(Chip), findsNothing);
+    expect(find.textContaining('browse and book'), findsNothing);
+    await tester.tap(find.text('Got It'));
+    await tester.pumpAndSettle();
+    expect(exploreNotice, findsNothing);
     expect(selection, isNull);
     expect(find.text('Services'), findsOneWidget);
 
@@ -302,9 +405,17 @@ void main() {
     expect(selection?.service?.subtitle, 'Exclusive Ride');
     expect(selection?.dropoff, isNull);
     expect(find.text('Open services from map'), findsOneWidget);
+
+    await tester.tap(find.text('Open services from map'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Errands'));
+    await tester.pumpAndSettle();
+
+    expect(selection?.service, ServiceOption.errands);
+    expect(selection?.dropoff, isNull);
   });
 
-  testWidgets('EatOut returns the confirmed restaurant branch as the drop-off',
+  testWidgets('Eat Out returns the confirmed restaurant branch as the drop-off',
       (
     tester,
   ) async {
@@ -363,14 +474,14 @@ void main() {
       await tester.tap(find.text('Open services'));
       await tester.pumpAndSettle();
       final eatOut = tester.widget<WidgetButton>(
-        find.widgetWithText(WidgetButton, 'EatOut'),
+        find.widgetWithText(WidgetButton, 'Eat Out'),
       );
       final expectedColor = selectedService == ServiceOption.eatOut
-          ? _blueDot.withValues(alpha: 0.08)
+          ? _destinationFill
           : Colors.white;
       expect(eatOut.mainColor, expectedColor);
 
-      await tester.tap(find.text('EatOut'));
+      await tester.tap(find.text('Eat Out'));
       await tester.pumpAndSettle();
 
       expect(find.text('Where do you want to eat?'), findsOneWidget);
@@ -386,6 +497,9 @@ void main() {
         of: restaurantCard,
         matching: find.byType(NetworkImageWidget),
       );
+      final logoFill = find.ancestor(of: logo, matching: _imageFill());
+      expect(tester.getRect(logoFill), tester.getRect(logo));
+      expect(tester.getSize(logoFill), const Size.square(52));
       final clippedLogo = find.ancestor(
         of: logo,
         matching: find.byType(ClipRRect),
@@ -437,6 +551,9 @@ void main() {
         findsOneWidget,
       );
 
+      final roundFill =
+          find.descendant(of: find.byType(ClipOval), matching: _imageFill());
+      expect(tester.getSize(roundFill), const Size.square(66));
       await tester.tap(find.byTooltip('Close branch selection'));
       await tester.pumpAndSettle();
       expect(find.text('Where do you want to eat?'), findsOneWidget);
@@ -544,7 +661,9 @@ void main() {
       expect(selection?.dropoff?.latLng.lat, latitude);
       expect(selection?.dropoff?.latLng.lng, longitude);
       expect(selection?.service, ServiceOption.eatOut);
-      expect(selectedService.label, 'EatOut');
+      expect(
+          selectedService.forDropoff(selection?.dropoff), ServiceOption.eatOut);
+      expect(selectedService.label, 'Eat Out');
       expect(selectedService.subtitle, 'Ride & Dine');
       expect(find.text('Open services'), findsOneWidget);
     }

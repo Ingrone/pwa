@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:dash_chat_2/dash_chat_2.dart';
 import 'package:get/get.dart';
 import 'package:pwa/utils/data.dart';
+import 'package:pwa/utils/load_text.dart';
 import 'package:flutter/material.dart';
 import 'package:pwa/utils/functions.dart';
 import 'package:pwa/views/chat.view.dart';
@@ -28,10 +29,19 @@ import 'package:pwa/models/chat_entity.model.dart';
 import 'package:pwa/models/coordinates.model.dart';
 import 'package:pwa/services/storage.service.dart';
 import 'package:pwa/models/vehicle_type.model.dart';
+import 'package:pwa/models/service_option.dart';
 import 'package:pwa/models/api_response.model.dart';
 import 'package:pwa/requests/settings.request.dart';
 
 class HomeViewModel extends GMapViewModel {
+  HomeViewModel() {
+    loadBalanceNotifier.addListener(_onBalanceChanged);
+  }
+
+  void _onBalanceChanged() {
+    if (!disposed) syncAutomaticPaymentMethodForCurrentBooking();
+  }
+
   final ValueNotifier<double?> driverDistantFareNotifier = ValueNotifier(0.0);
   bool? userSeen;
   Timer? dbTimer;
@@ -75,9 +85,10 @@ class HomeViewModel extends GMapViewModel {
   bool _isHandlingCancelledOrderTransition = false;
   bool _isPollingOngoingOrderWithoutDriver = false;
   bool hasHydratedOngoingOrderMeta = false;
-  bool _hasManualPaymentMethodOverride = false;
+  (int?, CouponTrip?)? _manualPaymentFor;
   double? _pendingStatusFareVisualOverride;
   double? _pendingBookingFareOverride;
+  double _acceptedErrandsPickupFee = 0;
   double? _submittingBookingFare;
   ({int orderId, double amount})? _submittedBookingFare;
   double? _pendingOngoingOrderFareOverride;
@@ -97,6 +108,54 @@ class HomeViewModel extends GMapViewModel {
   String? _lastShownTerminalOrderDialogKey;
   gmaps.LatLng? _latestSyncedDriverLatLng;
   final TextEditingController promoCodeTEC = TextEditingController();
+  final TextEditingController errandsNoteController = TextEditingController();
+  static const int errandsNoteMaxLength = 191;
+  static const int errandsNoteMaxLines = 3;
+  bool _isErrandsBooking = false;
+
+  bool get isErrandsBooking => _isErrandsBooking;
+
+  static bool isErrandsNoteWithinLineLimit(String note) =>
+      RegExp(r'\r\n|\r|\n').allMatches(note).length < errandsNoteMaxLines;
+
+  double? get _configuredLuggageFee {
+    final value = double.tryParse(
+      '${AppStrings.homeSettingsObject?["hasLuggageFee"] ?? ''}',
+    );
+    return value != null && value.isFinite && value >= 0 ? value : null;
+  }
+
+  double get _errandsLuggageFee => _configuredLuggageFee ?? 30;
+
+  bool get usesEstimatedErrandsFee =>
+      isErrandsBooking && _configuredLuggageFee == null;
+
+  void selectErrandsBooking(bool selected, {bool deferPricing = false}) {
+    if (_isErrandsBooking == selected) return;
+    _isErrandsBooking = selected;
+    _pendingBookingFareOverride = null;
+    _pendingStatusFareVisualOverride = null;
+    if (!selected) errandsNoteController.clear();
+    if (!deferPricing) calculateTotalAmount();
+  }
+
+  bool _validateErrandsNote() {
+    if (!isErrandsBooking) return true;
+    final note = errandsNoteController.text.trim();
+    if (note.isEmpty) {
+      showError("Please add instructions for your Errands booking.");
+      return false;
+    }
+    if (note.runes.length > errandsNoteMaxLength) {
+      showError("Use up to $errandsNoteMaxLength characters for your instructions.");
+      return false;
+    }
+    if (!isErrandsNoteWithinLineLimit(note)) {
+      showError("Use up to $errandsNoteMaxLines lines for your instructions.");
+      return false;
+    }
+    return true;
+  }
 
   String get currentBookingTypeLabel {
     if (!isBool(AuthService.currentUser?.isProvider)) {
@@ -629,6 +688,10 @@ class HomeViewModel extends GMapViewModel {
   }
 
   double get _driverDistantDialogBaseFare {
+    final order = ongoingOrder;
+    if (order != null && order.hasLuggageFee) {
+      return order.visibleBaseFare();
+    }
     final ongoingSubTotal = ongoingOrder?.subTotal ?? 0;
     if (ongoingSubTotal > 0) {
       return ongoingSubTotal;
@@ -662,7 +725,14 @@ class HomeViewModel extends GMapViewModel {
   }
 
   double get displayedPreBookingFare {
-    final quotedFare = _submittingBookingFare ?? _pendingBookingFareOverride;
+    if (_submittingBookingFare case final fare?) return fare;
+    if (isErrandsBooking && selectedVehicle != null) {
+      final pickupFee = _pendingBookingFareOverride == null
+          ? 0.0
+          : _acceptedErrandsPickupFee;
+      return _errandsFare(pickupFee: pickupFee);
+    }
+    final quotedFare = _pendingBookingFareOverride;
     if (quotedFare != null) return quotedFare;
     if (selectedVehicle == null) {
       return _resolvedBookingPayableFare;
@@ -684,8 +754,44 @@ class HomeViewModel extends GMapViewModel {
     return _resolvedBookingPayableFare;
   }
 
+  double _errandsFare({double pickupFee = 0}) {
+    final vehicle = selectedVehicle;
+    if (vehicle == null) return 0;
+    // The server applies coupons to the subtotal including the luggage fee.
+    final isPartner = isBool(AuthService.currentUser?.isProvider);
+    final subtotal = (vehicle.total ?? 0) +
+        pickupFee +
+        (isPartner ? _partnerFee : 0) +
+        _errandsLuggageFee;
+    if (isPartner) {
+      if (providerRiderTypeId == 8) {
+        return _normalizeWholePeso(
+          subtotal -
+              _resolvedProviderStaffWholePesoDiscount(rawSubTotal: subtotal),
+        ).clamp(0.0, double.infinity);
+      }
+      return _normalizeWholePeso(subtotal + providerMarkupAmount);
+    }
+    final coupon = appliedCoupon;
+    if (coupon == null) return subtotal;
+    try {
+      if (coupon.usesPercentageDiscount) {
+        return (subtotal - _resolveCouponDiscountAmount(coupon, subtotal))
+            .roundToDouble()
+            .clamp(0.0, double.infinity);
+      }
+      final fixedDiscount = coupon.code?.toUpperCase() == 'PPCTODACORON'
+          ? vehicle.baseFare ?? 0
+          : coupon.validateDiscount(subtotal, coupon.discountValue);
+      return (subtotal - fixedDiscount).clamp(0.0, double.infinity);
+    } catch (_) {
+      return subtotal;
+    }
+  }
+
   double get displayedOngoingOrderPayableFare {
-    if (ongoingOrder?.usesBackendPartnerFare == true) {
+    if (ongoingOrder?.usesBackendPartnerFare == true ||
+        ongoingOrder?.hasLuggageFee == true) {
       return currentOngoingOrderPayableFare;
     }
     final overrideFare = _pendingOngoingOrderFareOverride;
@@ -704,7 +810,8 @@ class HomeViewModel extends GMapViewModel {
           : submittedFare.amount;
     }
     if (ongoingOrder == null ||
-        ongoingOrder?.usesBackendPartnerFare == true) {
+        ongoingOrder?.usesBackendPartnerFare == true ||
+        ongoingOrder?.hasLuggageFee == true) {
       return displayedOngoingOrderPayableFare;
     }
     if (!_isPendingWithoutDriverFareOverrideStatus(ongoingOrder?.status)) {
@@ -803,7 +910,7 @@ class HomeViewModel extends GMapViewModel {
       );
       return _normalizeWholePeso(validatedDiscount);
     } catch (_) {
-      return _normalizeWholePeso(discount ?? 0);
+      return 0;
     }
   }
 
@@ -827,7 +934,9 @@ class HomeViewModel extends GMapViewModel {
   }
 
   void _applyPendingDriverDistantFareOverride() {
-    if (ongoingOrder == null || availableDriver == null) {
+    if (ongoingOrder == null ||
+        availableDriver == null ||
+        ongoingOrder?.hasLuggageFee == true) {
       return;
     }
     final pickupFee = _resolvedDriverDistantPickupFee(
@@ -841,26 +950,34 @@ class HomeViewModel extends GMapViewModel {
     notifyListeners();
   }
 
-  void _applyAcceptedDriverDistantFareToBookingTotal() {
-    if (ongoingOrder != null || availableDriver == null) {
-      return;
-    }
+  @visibleForTesting
+  Future<void> acceptDistantDriverForNewBooking(int offeredPaymentId) async {
+    if (ongoingOrder != null || availableDriver == null) return;
     final pickupFee = _resolvedDriverDistantPickupFee();
-    if (pickupFee <= 0) {
-      return;
-    }
     final acceptedFare = _resolveAcceptedDriverDistantBookingFare(pickupFee);
-    if (acceptedFare <= 0) {
+    final payable = isErrandsBooking
+        ? _errandsFare(pickupFee: pickupFee)
+        : acceptedFare > 0 ? acceptedFare : displayedPreBookingFare;
+    if (!_validateBookingPayment(fare: payable, expectedId: offeredPaymentId)) {
       return;
     }
-    _pendingStatusFareVisualOverride = acceptedFare;
+    if (acceptedFare > 0) {
+      _applyAcceptedDriverFare(acceptedFare, pickupFee);
+    }
+    await placeNewOrder();
+  }
+
+  void _applyAcceptedDriverFare(double acceptedFare, double pickupFee) {
+    _pendingStatusFareVisualOverride = isErrandsBooking ? null : acceptedFare;
+    _acceptedErrandsPickupFee = pickupFee;
     _pendingBookingFareOverride = acceptedFare;
     total = acceptedFare;
     if (!isBool(AuthService.currentUser?.isProvider)) {
-      selectedVehicle?.total = acceptedFare;
+      // Keep the original quote available if the server rejects the promo.
       subTotal = acceptedFare;
     }
     syncTotalAmountNotifier();
+    syncAutomaticPaymentMethodForCurrentBooking(notify: false);
     _syncDriverDistantFareNotifier();
     notifyListeners();
   }
@@ -1256,10 +1373,7 @@ class HomeViewModel extends GMapViewModel {
     dropoffAddress = null;
     selectedVehicle = null;
     vehicleTypes = [];
-    appliedCoupon = null;
-    promoCodeTEC.clear();
-    _pendingStatusFareVisualOverride = null;
-    _pendingBookingFareOverride = null;
+    resetRoutePromos();
     total = 0;
     subTotal = 0;
     discount = 0;
@@ -1282,46 +1396,54 @@ class HomeViewModel extends GMapViewModel {
       order: ongoingOrder,
     );
     final displayedBaseFare = _resolvedDriverDistantDialogBaseFare();
+    final isNewErrandsBooking = ongoingOrder == null && isErrandsBooking;
+    final offeredPromo = _promoGeneration;
+    final offeredRoute = _routeGeneration;
+    final offeredPaymentId = paymentId;
+    final offeredUser = AuthService.currentUser?.id;
+    final offeredDriver = availableDriver;
+
+    Future<void> accept() async {
+      if (disposed ||
+          offeredUser != AuthService.currentUser?.id ||
+          offeredDriver != availableDriver) {
+        return;
+      }
+      if (onAccept != null) {
+        _applyPendingDriverDistantFareOverride();
+        onAccept();
+        return;
+      }
+      if (ongoingOrder != null || offeredRoute != _routeGeneration ||
+          offeredPromo != _promoGeneration || !_promoReadyForBooking()) {
+        return;
+      }
+      await acceptDistantDriverForNewBooking(offeredPaymentId);
+    }
+
     await AlertService().showDriverDistantDialog(
       availableDriver: availableDriver!,
       totalAmountListenable: driverDistantFareNotifier,
-      originalFare: displayedBaseFare,
-      newBaseFare: displayedBaseFare,
+      originalFare: isNewErrandsBooking ? _errandsFare() : displayedBaseFare,
+      newBaseFare: isNewErrandsBooking
+          ? _errandsFare(pickupFee: displayedPickupFee) - displayedPickupFee
+          : displayedBaseFare,
       displayedPickupFee: displayedPickupFee,
-      onAccept: () async {
-        _applyAcceptedDriverDistantFareToBookingTotal();
-        _applyPendingDriverDistantFareOverride();
-        if (onAccept != null) {
-          onAccept();
-        } else {
-          await placeNewOrder();
-        }
-      },
+      isFareEstimate: isNewErrandsBooking && usesEstimatedErrandsFee,
+      onAccept: accept,
+      paymentError: onAccept == null && ongoingOrder == null
+          ? (fare) => _bookingPaymentError(fare, offeredPaymentId)
+          : null,
     );
   }
 
   Future<void> _restoreCancelledBookingRoutePreview() async {
-    if (pickupAddress == null || dropoffAddress == null) {
-      return;
-    }
-    isPreparing = true;
-    notifyListeners();
-    unawaited(fetchVehicleTypesPricing());
-    await drawDropPolyLines(
-      "pickup-dropoff",
-      pickupAddress!.latLng,
-      dropoffAddress!.latLng,
-      null,
-      autoFitMap: true,
-      autoFitAnimated: true,
+    final pickup = pickupAddress;
+    final dropoff = dropoffAddress;
+    if (pickup == null || dropoff == null) return;
+    await previewSelectedRouteOnHome(
+      pickup: pickup, dropoff: dropoff, forcePromoCheck: true,
     );
-    fitCurrentRouteBounds(
-      padding: routeBoundsPadding,
-      animated: true,
-      allowSinglePointFit: false,
-    );
-    isPreparing = false;
-    notifyListeners();
   }
 
   Future<void> _showTerminalOrderDialogOnce({
@@ -1408,9 +1530,30 @@ class HomeViewModel extends GMapViewModel {
 
   double get _partnerFee => selectedVehicle?.partnerFee ?? 0.0;
 
+  ({String title, String subtitle}) homeBookingLabels(
+    VehicleType vehicle,
+    ServiceOption service,
+  ) {
+    if (!AuthService.inReviewMode()) {
+      return (title: service.label, subtitle: service.subtitle);
+    }
+    final seats = vehicle.maxSeat;
+    return (
+      title: capitalizeWords(vehicle.name, alt: 'Tricycle'),
+      subtitle: seats == null ? '' : '$seats Seater',
+    );
+  }
+
+  bool get canOpenServices =>
+      ongoingOrder == null && !AuthService.inReviewMode();
+
   String get paymentMethodLabel => paymentId == 1 ? "Cash" : "Load";
 
+  bool get promoRetryPending => _routePromoCode != null && !_staffSelected;
+
   String get promoSelectionLabel {
+    if (checkingPromo) return 'Checking…';
+    if (promoRetryPending) return 'Retry promo';
     if (isBool(AuthService.currentUser?.isProvider)) {
       return providerRiderTypeId == 8 ? "Staff" : "Guest";
     }
@@ -1434,10 +1577,10 @@ class HomeViewModel extends GMapViewModel {
       notifyListeners();
       return;
     }
+    _manualPaymentFor = (AuthService.currentUser?.id, _trip);
     if (paymentId == nextPaymentId) {
       return;
     }
-    _hasManualPaymentMethodOverride = true;
     paymentId = nextPaymentId;
     calculateTotalAmount();
   }
@@ -1454,11 +1597,13 @@ class HomeViewModel extends GMapViewModel {
       return false;
     }
 
-    if (_hasManualPaymentMethodOverride) {
+    if (_manualPaymentFor == (AuthService.currentUser?.id, _trip)) {
       return false;
     }
 
-    final bookingFare = _resolvedBookingPayableFare;
+    final bookingFare = isErrandsBooking
+        ? displayedPreBookingFare
+        : _resolvedBookingPayableFare;
     if (bookingFare <= 0) {
       return false;
     }
@@ -1477,96 +1622,196 @@ class HomeViewModel extends GMapViewModel {
   }
 
   void resetManualPaymentMethodOverride() {
-    _hasManualPaymentMethodOverride = false;
+    _manualPaymentFor = null;
   }
 
-  Future<void> applyPromoCode(
-    String rawCode, {
-    bool notify = true,
-  }) async {
-    final resolvedPromo = await resolvePromoCode(rawCode);
-    applyResolvedPromoCode(
-      resolvedPromo.coupon,
-      resolvedPromo.code,
-      notify: notify,
+  int _promoGeneration = 0;
+  int _routeGeneration = 0;
+  bool checkingPromo = false;
+  bool Function()? _activePromoDialog;
+
+  void cancelDismissedPromoCheck() {
+    if (disposed || _activePromoDialog?.call() != false) return;
+    _promoGeneration++;
+    _activePromoDialog = null;
+    checkingPromo = false;
+    notifyListeners();
+  }
+
+  String? _routePromoCode;
+  CouponTrip? _verifiedTrip;
+  int? _promoUserId;
+  bool get _staffSelected =>
+      isBool(AuthService.currentUser?.isProvider) && providerRiderTypeId == 8;
+
+  CouponTrip? get _trip {
+    final pickup = pickupAddress?.coordinates;
+    final dropoff = dropoffAddress?.coordinates;
+    if (pickup == null || dropoff == null) return null;
+    return (
+      pickupLat: pickup.latitude,
+      pickupLng: pickup.longitude,
+      dropoffLat: dropoff.latitude,
+      dropoffLng: dropoff.longitude
     );
   }
 
-  Future<({Coupon coupon, String code})> resolvePromoCode(
-      String rawCode) async {
-    if (isBool(AuthService.currentUser?.isProvider)) {
-      throw "Promo codes are not available for provider bookings";
-    }
-    final code = rawCode.trim();
-    if (code.isEmpty) {
-      throw "Please enter a promo code";
-    }
-    final coupon = await taxiRequest.coupon(code);
-    if (!(coupon.isActive ?? false)) {
-      throw "Promo is inactive";
-    }
-    if ((coupon.useLeft ?? 0) <= 0) {
-      throw "Promo use limit exceeded";
-    }
-    if (coupon.isExpired) {
-      throw "Promo has expired";
-    }
-
-    if (pickupAddress == null) {
-      throw "Please set your pickup address";
-    }
-    if (dropoffAddress == null) {
-      throw "Please set your dropoff address";
-    }
-    if ((pickupAddress?.latLng == dropoffAddress?.latLng ||
-            travelTime(selectedVehicle?.kmDistance ?? 0) == "0 secs") &&
-        !AuthService.inReviewMode()) {
-      throw locUnavailable
-          ? "Please try another location"
-          : "Pickup and dropoff must differ";
-    }
-    if (selectedVehicle == null) {
-      throw locUnavailable
-          ? "Please try another location"
-          : "Please select a vehicle";
-    }
-
-    final rawSubTotal = selectedVehicle?.total ?? 0;
-    if (rawSubTotal > 0) {
-      double estimatedDiscount;
-      if (coupon.usesPercentageDiscount) {
-        estimatedDiscount = rawSubTotal * (coupon.discountValue / 100);
-      } else {
-        estimatedDiscount = coupon.discountValue;
-      }
-      coupon.validateDiscount(rawSubTotal, estimatedDiscount);
-    }
-
-    return (coupon: coupon, code: code);
+  void _invalidatePromo() {
+    _promoGeneration++;
+    _activePromoDialog = null;
+    checkingPromo = false;
+    appliedCoupon = null;
+    providerStaffCoupon = null;
+    _verifiedTrip = null;
+    _routePromoCode = null;
+    _promoUserId = null;
   }
 
-  void applyResolvedPromoCode(
-    Coupon coupon,
-    String code, {
-    bool notify = true,
-  }) {
-    appliedCoupon = coupon;
-    promoCodeTEC.text = code.toUpperCase();
-    calculateTotalAmount(notify: notify);
+  void resetRoutePromos() {
+    _routeGeneration++;
+    isPreparing = false;
+    _invalidatePromo();
+    promoCodeTEC.clear();
+    _pendingBookingFareOverride = null;
+    _pendingStatusFareVisualOverride = null;
   }
 
   void clearAppliedPromo() {
-    if (appliedCoupon == null && promoCodeTEC.text.isEmpty) {
-      return;
-    }
-    appliedCoupon = null;
+    _pendingBookingFareOverride = null;
+    _pendingStatusFareVisualOverride = null;
+    _invalidatePromo();
     promoCodeTEC.clear();
     calculateTotalAmount();
   }
 
-  bool _isProviderStaffCouponCode(String? code) {
-    final normalized = (code ?? "").trim().toLowerCase();
-    return normalized == "staff";
+  // A delayed response belongs only to the exact route, account and selection
+  // that requested it. Dismissing a dialog also invalidates its result.
+  Future<Coupon?> applyPromoCode(
+    String rawCode, {
+    bool staff = false,
+    bool Function()? stillOpen,
+    bool rechecking = false,
+  }) async {
+    if (checkingPromo || (isPreparing && !rechecking)) {
+      throw 'Please wait for the current trip check to finish.';
+    }
+    final code = rawCode.trim();
+    if (code.isEmpty) throw 'Please enter a promo code';
+    final trip = _trip;
+    if (trip == null || !trip.isUsable) {
+      throw 'Please confirm your pickup and drop-off.';
+    }
+    if (locUnavailable ||
+        selectedVehicle == null ||
+        (travelTime(selectedVehicle?.kmDistance ?? 0) == '0 secs' &&
+            !AuthService.inReviewMode())) {
+      throw 'Please select an available trip first.';
+    }
+    final provider = isBool(AuthService.currentUser?.isProvider);
+    if (staff != provider || (staff && (!_staffSelected || code != 'STAFF'))) {
+      throw 'Promo codes are not available for this booking.';
+    }
+    final userId = AuthService.currentUser?.id;
+    final request = ++_promoGeneration;
+    bool current() =>
+        !disposed &&
+        request == _promoGeneration &&
+        userId == AuthService.currentUser?.id &&
+        trip == _trip &&
+        provider == isBool(AuthService.currentUser?.isProvider) &&
+        _staffSelected == staff &&
+        (stillOpen?.call() ?? true);
+    _activePromoDialog = stillOpen;
+    checkingPromo = true;
+    notifyListeners();
+    try {
+      final coupon = await taxiRequest.coupon(code, trip: trip);
+      if (!current()) return null;
+      if (coupon.isActive != true) throw 'Promo is inactive';
+      if ((coupon.useLeft ?? 0) <= 0) throw 'Promo use limit exceeded';
+      if (coupon.isExpired) throw 'Promo has expired';
+      final amount = (selectedVehicle?.total ?? 0) +
+          (staff
+              ? _partnerFee
+              : isErrandsBooking
+                  ? _errandsLuggageFee
+                  : 0);
+      if (amount > 0) _resolveCouponDiscountAmount(coupon, amount);
+      _verifiedTrip = trip;
+      _promoUserId = userId;
+      _routePromoCode = null;
+      if (staff) {
+        providerStaffCoupon = coupon;
+      } else {
+        appliedCoupon = coupon;
+        promoCodeTEC.text = code.toUpperCase();
+      }
+      calculateTotalAmount(notify: false);
+      return coupon;
+    } catch (error) {
+      if (!current()) return null;
+      if (error is CouponCheckException && error.status == 400) {
+        _routePromoCode = null;
+        _verifiedTrip = null;
+        if (staff) {
+          providerStaffCoupon = null;
+        } else {
+          appliedCoupon = null;
+          if (rechecking) promoCodeTEC.clear();
+        }
+        calculateTotalAmount(notify: false);
+      }
+      rethrow;
+    } finally {
+      if (!disposed && request == _promoGeneration) {
+        _activePromoDialog = null;
+        checkingPromo = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _recheckPromo(String code, {required bool staff}) async {
+    try {
+      await applyPromoCode(code, staff: staff, rechecking: true);
+    } catch (error) {
+      if (disposed) return;
+      final retry = error is! String &&
+          (error is! CouponCheckException || error.status != 400);
+      if (!retry) {
+        _routePromoCode = null;
+        if (!staff) promoCodeTEC.clear();
+      }
+      showError(error);
+    }
+  }
+
+  bool _promoReadyForBooking() {
+    if (checkingPromo || isPreparing) {
+      showError('Please wait while we check your trip.');
+      return false;
+    }
+    final coupon = _staffSelected ? providerStaffCoupon : appliedCoupon;
+    if (promoRetryPending) {
+      showError('Tap Retry promo to retry or continue without the discount.');
+      return false;
+    }
+    if (coupon == null && !_staffSelected) return true;
+    if (coupon != null &&
+        coupon.isValid &&
+        _verifiedTrip != null &&
+        _verifiedTrip == _trip &&
+        _promoUserId == AuthService.currentUser?.id) {
+      return true;
+    }
+    _invalidatePromo();
+    _pendingBookingFareOverride = null;
+    _pendingStatusFareVisualOverride = null;
+    calculateTotalAmount();
+    showError(_staffSelected
+        ? 'Tap Staff to verify your promo before booking.'
+        : 'Please check your promo and confirm the updated fare before booking.');
+    return false;
   }
 
   double _resolveCouponDiscountAmount(
@@ -1579,40 +1824,6 @@ class HomeViewModel extends GMapViewModel {
     return coupon.validateDiscount(rawSubTotal, rawDiscount);
   }
 
-  Future<void> _ensureProviderStaffCoupon({
-    bool showErrorOnFailure = false,
-  }) async {
-    if (!isBool(AuthService.currentUser?.isProvider) ||
-        providerRiderTypeId != 8) {
-      return;
-    }
-    final cachedCoupon = providerStaffCoupon;
-    if (cachedCoupon != null &&
-        _isProviderStaffCouponCode(cachedCoupon.code) &&
-        cachedCoupon.isValid) {
-      return;
-    }
-    try {
-      final coupon = await taxiRequest.coupon("STAFF");
-      if (!(coupon.isActive ?? false)) {
-        throw "STAFF promo is inactive";
-      }
-      if ((coupon.useLeft ?? 0) <= 0) {
-        throw "STAFF promo use limit exceeded";
-      }
-      if (coupon.isExpired) {
-        throw "STAFF promo has expired";
-      }
-      providerStaffCoupon = coupon;
-      calculateTotalAmount();
-    } catch (e) {
-      providerStaffCoupon = null;
-      if (showErrorOnFailure) {
-        showError(e.toString());
-      }
-    }
-  }
-
   calculateTotalAmount({
     bool notify = true,
   }) {
@@ -1621,23 +1832,10 @@ class HomeViewModel extends GMapViewModel {
     if (isBool(AuthService.currentUser?.isProvider)) {
       subTotal = subTotalWithPartnerFee;
       if (providerRiderTypeId == 8) {
-        final coupon = providerStaffCoupon;
-        double nextDiscount = 0;
-        if (subTotalWithPartnerFee > 0 && coupon != null) {
-          try {
-            nextDiscount = _resolvedProviderStaffWholePesoDiscount(
-              rawSubTotal: subTotalWithPartnerFee,
-            );
-          } catch (_) {
-            providerStaffCoupon = null;
-            nextDiscount = 0;
-            unawaited(_ensureProviderStaffCoupon());
-          }
-        } else if (subTotalWithPartnerFee > 0) {
-          unawaited(_ensureProviderStaffCoupon());
-        }
-        discount = nextDiscount;
-        total = subTotalWithPartnerFee - (discount ?? 0);
+        discount = _resolvedProviderStaffWholePesoDiscount(
+          rawSubTotal: subTotalWithPartnerFee,
+        ).clamp(0.0, subTotalWithPartnerFee).toDouble();
+        total = subTotalWithPartnerFee - discount!;
       } else {
         discount = 0;
         total = subTotalWithPartnerFee + providerMarkupAmount;
@@ -1662,7 +1860,10 @@ class HomeViewModel extends GMapViewModel {
           final rawDiscount = coupon.usesPercentageDiscount
               ? rawSubTotal * (coupon.discountValue / 100)
               : coupon.discountValue;
-          nextDiscount = coupon.validateDiscount(rawSubTotal, rawDiscount);
+          final eligibleSubtotal = rawSubTotal +
+              (isErrandsBooking ? _errandsLuggageFee : 0);
+          nextDiscount = coupon.validateDiscount(eligibleSubtotal, rawDiscount)
+              .clamp(0.0, eligibleSubtotal).toDouble();
         } catch (_) {
           appliedCoupon = null;
           promoCodeTEC.clear();
@@ -1676,10 +1877,8 @@ class HomeViewModel extends GMapViewModel {
       }
     }
     _reapplyPendingDriverDistantBookingFareOverride();
-    syncAutomaticPaymentMethodForCurrentBooking(
-      notify: false,
-    );
     syncTotalAmountNotifier();
+    syncAutomaticPaymentMethodForCurrentBooking(notify: false);
     _syncDriverDistantFareNotifier();
     if (notify) {
       notifyListeners();
@@ -1736,10 +1935,7 @@ class HomeViewModel extends GMapViewModel {
       final isProvider = isBool(AuthService.currentUser?.isProvider);
       if (wasProvider != isProvider) {
         showAnalytics = false;
-        if (isProvider) {
-          appliedCoupon = null;
-          promoCodeTEC.clear();
-        }
+        clearAppliedPromo();
       }
       syncProviderPaymentMode();
       if (paymentId == previousPaymentId &&
@@ -1780,14 +1976,7 @@ class HomeViewModel extends GMapViewModel {
 
   void syncProviderPaymentMode() {
     if (!isBool(AuthService.currentUser?.isProvider)) {
-      if (paymentId != 1) {
-        paymentId = 1;
-        if (selectedVehicle != null) {
-          calculateTotalAmount();
-        } else {
-          notifyListeners();
-        }
-      }
+      syncAutomaticPaymentMethodForCurrentBooking();
       return;
     }
     final nextPaymentId = providerPaymentId;
@@ -1805,6 +1994,7 @@ class HomeViewModel extends GMapViewModel {
         providerRiderTypeId == riderTypeId) {
       return;
     }
+    _invalidatePromo();
     providerRiderTypeId = riderTypeId;
     calculateTotalAmount();
   }
@@ -1813,11 +2003,16 @@ class HomeViewModel extends GMapViewModel {
     if (!isBool(AuthService.currentUser?.isProvider)) {
       return;
     }
-    if (providerRiderTypeId != 8) {
-      providerRiderTypeId = 8;
+    if (checkingPromo || isPreparing) return;
+    setProviderRiderType(8);
+    if (_trip == null || selectedVehicle == null) return;
+    if (_verifiedTrip == _trip && providerStaffCoupon?.isValid == true &&
+        _promoUserId == AuthService.currentUser?.id) {
+      return;
     }
-    await _ensureProviderStaffCoupon(showErrorOnFailure: true);
+    _invalidatePromo();
     calculateTotalAmount();
+    await _recheckPromo('STAFF', staff: true);
   }
 
   changeSelectedVehicle(VehicleType vehicleType) {
@@ -1829,73 +2024,115 @@ class HomeViewModel extends GMapViewModel {
     calculateTotalAmount();
   }
 
+  @override
+  Future<void> addressSelected(Address address, {bool animate = false}) async {
+    final previous = _trip;
+    await super.addressSelected(address, animate: animate);
+    final pickup = pickupAddress;
+    final dropoff = dropoffAddress;
+    if (disposed || ongoingOrder != null || pickup == null || dropoff == null ||
+        isBool(AuthService.currentUser?.isProvider) ||
+        (previous == _trip && (selectedVehicle != null || isPreparing))) {
+      return;
+    }
+    await previewSelectedRouteOnHome(pickup: pickup, dropoff: dropoff);
+  }
+
   Future<void> previewSelectedRouteOnHome({
     required Address pickup,
     required Address dropoff,
     bool animateMap = true,
+    bool forcePromoCheck = false,
   }) async {
-    resetManualPaymentMethodOverride();
+    cancelPendingCameraMove();
+    final generation = ++_routeGeneration;
     pickupAddress = pickup;
     dropoffAddress = dropoff;
+    final trip = _trip!;
+    final userId = AuthService.currentUser?.id;
+    if (_manualPaymentFor != (userId, trip)) resetManualPaymentMethodOverride();
+    final staff = _staffSelected;
+    final code = staff
+        ? 'STAFF'
+        : _promoUserId == userId
+            ? appliedCoupon?.code ?? _routePromoCode
+            : null;
+    final needsCheck = forcePromoCheck ||
+        trip != _verifiedTrip ||
+        _promoUserId != userId ||
+        (staff ? providerStaffCoupon : appliedCoupon)?.isValid != true;
+    if (needsCheck) {
+      if (_promoUserId != userId) promoCodeTEC.clear();
+      _invalidatePromo();
+      _routePromoCode = code;
+      _promoUserId = userId;
+      if (!staff && code != null) promoCodeTEC.text = code;
+    }
+    final promoGeneration = _promoGeneration;
+    bool current() =>
+        !disposed &&
+        generation == _routeGeneration &&
+        trip == _trip &&
+        userId == AuthService.currentUser?.id;
+    _pendingBookingFareOverride = null;
+    _pendingStatusFareVisualOverride = null;
     isPreparing = true;
+    selectedVehicle = null;
+    vehicleTypes = [];
+    total = 0;
+    subTotal = 0;
+    discount = 0;
+    syncTotalAmountNotifier();
+    _syncDriverDistantFareNotifier();
     notifyListeners();
-    final pricingFuture = fetchVehicleTypesPricing();
-    await drawDropPolyLines(
-      "pickup-dropoff",
-      pickup.latLng,
-      dropoff.latLng,
-      null,
-      autoFitMap: true,
-      autoFitAnimated: animateMap,
-    );
-    fitCurrentRouteBounds(
-      padding: routeBoundsPadding,
-      animated: animateMap,
-      allowSinglePointFit: false,
-    );
-    await pricingFuture;
-    isPreparing = false;
-    notifyListeners();
-  }
-
-  Future<void> fetchVehicleTypesPricing() async {
-    setBusyForObject(vehicleTypes, true);
-    try {
-      ApiResponse apiResponse = await taxiRequest.locationAvailableRequest(
-        double.parse("${pickupAddress?.latLng.lat}"),
-        double.parse("${pickupAddress?.latLng.lng}"),
-      );
-      if (!apiResponse.allGood && !AuthService.inReviewMode()) {
-        locUnavailable = true;
-        notifyListeners();
-      } else {
-        locUnavailable = false;
-        notifyListeners();
-        vehicleTypes = await taxiRequest.vehicleTypesPricingRequest(
-          pickupAddress!,
-          dropoffAddress!,
-        );
-        if (vehicleTypes.isEmpty) {
-          selectedVehicle = null;
-          _pendingStatusFareVisualOverride = null;
-          _pendingBookingFareOverride = null;
-          total = 0;
-          subTotal = 0;
-          discount = 0;
-          syncTotalAmountNotifier();
-          _syncDriverDistantFareNotifier();
-          notifyListeners();
-          return;
-        }
-        await changeSelectedVehicle(
-          vehicleTypes.firstWhere(
-            (vehicleType) => vehicleType.slug == "tricycle",
-            orElse: () => vehicleTypes.first,
-          ),
-        );
+    Future<void> loadPricing() async {
+      final availability = await taxiRequest.locationAvailableRequest(
+          trip.pickupLat, trip.pickupLng);
+      if (!current()) return;
+      locUnavailable = !availability.allGood && !AuthService.inReviewMode();
+      if (locUnavailable) return;
+      final options =
+          await taxiRequest.vehicleTypesPricingRequest(pickup, dropoff);
+      if (!current() || options.isEmpty) return;
+      vehicleTypes = options;
+      changeSelectedVehicle(options.firstWhere(
+        (type) => type.slug == 'tricycle',
+        orElse: () => options.first,
+      ));
+      if (needsCheck &&
+          code != null &&
+          promoGeneration == _promoGeneration &&
+          current() &&
+          staff == _staffSelected) {
+        await _recheckPromo(code, staff: staff);
       }
+    }
+
+    try {
+      if (!trip.isUsable) {
+        _invalidatePromo();
+        promoCodeTEC.clear();
+        showError('Please confirm your pickup and drop-off.');
+        return;
+      }
+      await Future.wait([
+        loadPricing(),
+        drawDropPolyLines('pickup-dropoff', pickup.latLng, dropoff.latLng, null,
+            autoFitMap: true, autoFitAnimated: animateMap),
+      ]);
+      if (!current()) return;
+      fitCurrentRouteBounds(
+        padding: routeBoundsPadding,
+        animated: animateMap,
+        allowSinglePointFit: false,
+      );
+    } catch (error) {
+      if (current()) showError(error);
     } finally {
-      setBusyForObject(vehicleTypes, false);
+      if (!disposed && generation == _routeGeneration) {
+        isPreparing = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1918,8 +2155,10 @@ class HomeViewModel extends GMapViewModel {
     final previousDriverMessage = dvrMessage;
     final previousCancelRequestStatus = cancelRequestStatus;
     final previousHydratedOrderMeta = hasHydratedOngoingOrderMeta;
-    final pendingStatusFareVisualOverride = _pendingStatusFareVisualOverride;
-    final pendingBookingFareOverride = _pendingBookingFareOverride;
+    final pendingStatusFareVisualOverride =
+        isErrandsBooking ? null : _pendingStatusFareVisualOverride;
+    final pendingBookingFareOverride =
+        isErrandsBooking ? null : _pendingBookingFareOverride;
     final hadExistingOngoingOrder = ongoingOrder != null;
     try {
       if (signalReason == "completed_status_detected" ||
@@ -2100,7 +2339,36 @@ class HomeViewModel extends GMapViewModel {
     notifyListeners();
   }
 
+  String? _bookingPaymentError(double fare, int? expectedId) {
+    if (isBool(AuthService.currentUser?.isProvider)) return null;
+    if (paymentId == 8 || expectedId == 8) {
+      final balance = gLoad?.balance;
+      if (balance == null || !balance.isFinite) {
+        return "Unable to verify your TODA Load balance. Please refresh.";
+      }
+      if (balance < fare) {
+        return "Insufficient TODA Load. Please buy load or select Cash.";
+      }
+    }
+    if (expectedId != null && expectedId != paymentId) {
+      return "Your payment method changed. Please review it and book again.";
+    }
+    return null;
+  }
+
+  bool _validateBookingPayment({double? fare, int? expectedId}) {
+    final error = _bookingPaymentError(fare ?? displayedPreBookingFare, expectedId);
+    if (error == null) return true;
+    showError(error);
+    return false;
+  }
+
   processNewOrder() async {
+    if (!_validateErrandsNote() || !_promoReadyForBooking()) return;
+    if (isErrandsBooking && _pendingBookingFareOverride != null) {
+      _pendingBookingFareOverride = null;
+      calculateTotalAmount();
+    }
     if (pickupAddress == null) {
       ScaffoldMessenger.of(
         Get.context!,
@@ -2170,6 +2438,7 @@ class HomeViewModel extends GMapViewModel {
         ),
       );
     } else {
+      if (!_validateBookingPayment()) return;
       if (AuthService.inReviewMode()) {
         showDialog(
           context: Get.context!,
@@ -2245,6 +2514,10 @@ class HomeViewModel extends GMapViewModel {
           },
         );
       } else {
+        final searchTrip = _trip;
+        final searchPromo = _promoGeneration;
+        final searchRoute = _routeGeneration;
+        final searchPaymentId = paymentId;
         AlertService().showLoading();
         try {
           snackShown = false;
@@ -2263,6 +2536,11 @@ class HomeViewModel extends GMapViewModel {
           availableDriver = null;
         }
         AlertService().stopLoading(forceStop: true);
+        if (disposed || searchTrip != _trip || searchPromo != _promoGeneration ||
+            searchRoute != _routeGeneration) {
+          return;
+        }
+        if (!_validateBookingPayment(expectedId: searchPaymentId)) return;
         if (availableDriver?.driver != null &&
             availableDriver!.kmDistance != 0) {
           if ((availableDriver?.pickupKm ?? 0.0) <=
@@ -2297,7 +2575,12 @@ class HomeViewModel extends GMapViewModel {
   placeNewOrder({
     bool manageLoading = true,
   }) async {
-    if (_submittingBookingFare != null) return;
+    if (_submittingBookingFare != null || !_validateErrandsNote() ||
+        !_promoReadyForBooking() || !_validateBookingPayment()) {
+      return;
+    }
+    final isErrands = isErrandsBooking;
+    final errandsNote = errandsNoteController.text.trim();
     final isPartnerBooking = isBool(AuthService.currentUser?.isProvider);
     final quotedPartnerFee = selectedVehicle?.partnerFee;
     final partnerPaymentId = providerPaymentId;
@@ -2311,8 +2594,10 @@ class HomeViewModel extends GMapViewModel {
       return;
     }
 
+    // Keep the luggage fee in the preview only. The server adds it to the order.
     final resolvedBookingPayableFare = _resolvedBookingPayableFare;
-    _submittingBookingFare = resolvedBookingPayableFare;
+    _submittingBookingFare =
+        isErrands ? displayedPreBookingFare : resolvedBookingPayableFare;
     notifyListeners();
     final params = isPartnerBooking
         ? {
@@ -2320,7 +2605,9 @@ class HomeViewModel extends GMapViewModel {
             "total": resolvedBookingPayableFare,
             "is_pautos": false,
             "is_delivery": false,
-            "has_luggage": false,
+            "has_luggage": isErrands,
+            "quantity": isErrands ? 1 : 0,
+            if (isErrands) "note": errandsNote,
             "discount": discount,
             "sub_total": subTotal,
             "payment_method": null,
@@ -2336,7 +2623,7 @@ class HomeViewModel extends GMapViewModel {
             "vehicle_type_id": selectedVehicle?.id,
             "vehicle_type": selectedVehicle?.encrypted,
             "coupon_code": providerRiderTypeId == 8
-                ? ((providerStaffCoupon?.code ?? "STAFF").trim().toUpperCase())
+                ? providerStaffCoupon?.code
                 : null,
             "actual": {
               "lat": initLatLng?.lat,
@@ -2356,7 +2643,9 @@ class HomeViewModel extends GMapViewModel {
         : {
             "is_pautos": false,
             "is_delivery": false,
-            "has_luggage": false,
+            "has_luggage": isErrands,
+            "quantity": isErrands ? 1 : 0,
+            if (isErrands) "note": errandsNote,
             "is_mov_reached": false,
             "includes_ride_cover": false,
             "includes_shower_cap": false,
@@ -2386,6 +2675,7 @@ class HomeViewModel extends GMapViewModel {
           };
     final submittedUserId = AuthService.currentUser?.id;
     final previousBookingId = ongoingOrder?.id;
+    final submittedPromoGeneration = _promoGeneration;
 
     Future<bool> recoverPartnerBooking() async {
       if (!isPartnerBooking || disposed || submittedUserId == null ||
@@ -2394,8 +2684,12 @@ class HomeViewModel extends GMapViewModel {
       }
       cHeaders = null;
       await getOngoingOrder(forceStop: true);
-      return !disposed && AuthService.currentUser?.id == submittedUserId &&
-          ongoingOrder?.id != null && ongoingOrder?.id != previousBookingId;
+      final recovered = !disposed &&
+          AuthService.currentUser?.id == submittedUserId &&
+          ongoingOrder?.id != null &&
+          ongoingOrder?.id != previousBookingId;
+      if (recovered && isErrands) errandsNoteController.clear();
+      return recovered;
     }
 
     if (manageLoading) {
@@ -2412,7 +2706,8 @@ class HomeViewModel extends GMapViewModel {
         final body = apiResponse.body;
         final orderData = body is Map ? body["order"] : null;
         final orderId = orderData is Map ? parseInt(orderData["id"], "id") : null;
-        if (orderId != null && resolvedBookingPayableFare > 0) {
+        if (isErrands && !disposed) errandsNoteController.clear();
+        if (!isErrands && orderId != null && resolvedBookingPayableFare > 0) {
           _submittedBookingFare = (
             orderId: orderId,
             amount: resolvedBookingPayableFare,
@@ -2422,12 +2717,21 @@ class HomeViewModel extends GMapViewModel {
         notifyListeners();
         await getOngoingOrder(forceStop: true);
       } else {
+        final body = apiResponse.body;
+        if (!disposed &&
+            submittedPromoGeneration == _promoGeneration &&
+            params['coupon_code'] != null &&
+            body is Map &&
+            body['error_code']?.toString().startsWith('coupon_') == true) {
+          _submittingBookingFare = null;
+          clearAppliedPromo();
+        }
         final message = apiResponse.message.toLowerCase();
         if (message.contains("ongoing booking") && await recoverPartnerBooking()) {
           return;
         }
         notifyListeners();
-        showError(apiResponse.message);
+        showError(formatLoadText(apiResponse.message));
       }
     } catch (e) {
       if (manageLoading) {
@@ -2946,6 +3250,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   closeOrder() async {
+    resetRoutePromos();
     LoadViewModel().getLoadBalance();
     stopAllListeners();
     bookingId = 0;
@@ -3813,10 +4118,7 @@ class HomeViewModel extends GMapViewModel {
             }
             if (wasProvider != isProvider) {
               showAnalytics = false;
-              if (isProvider) {
-                appliedCoupon = null;
-                promoCodeTEC.clear();
-              }
+              clearAppliedPromo();
               calculateTotalAmount();
             }
             _syncDriverDistantFareNotifier();
@@ -3841,6 +4143,7 @@ class HomeViewModel extends GMapViewModel {
 
   @override
   void dispose() {
+    loadBalanceNotifier.removeListener(_onBalanceChanged);
     _cancelDelayedSignalRefreshTimer();
     globalTimer?.cancel();
     globalTimer = null;
@@ -3852,6 +4155,7 @@ class HomeViewModel extends GMapViewModel {
     _latestSyncedDriverLatLng = null;
     driverDistantFareNotifier.dispose();
     promoCodeTEC.dispose();
+    errandsNoteController.dispose();
     super.dispose();
   }
 

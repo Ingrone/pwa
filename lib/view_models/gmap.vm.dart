@@ -148,6 +148,7 @@ class GMapViewModel extends BaseViewModel {
 
   void cancelPendingCameraMove() {
     _cameraMoveGeneration++;
+    _isResolvingCameraMove = false;
     _routeDrawGeneration++;
     _polylineAnimationGeneration++;
     _debounce?.cancel();
@@ -784,6 +785,7 @@ class GMapViewModel extends BaseViewModel {
                           : e,
             );
           }
+          if (generation != _cameraMoveGeneration) return;
           if (gVehicleTypes.isEmpty) {
             try {
               gVehicleTypes = await taxiRequest.vehicleTypesRequest();

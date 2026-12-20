@@ -2,7 +2,6 @@ class Api {
   static const String baseUrl = 'https://ppctoda.com/api';
 
   static const fcm = "/fcm";
-  static const travailLaunch = "/explore/travail/launch";
 
   /// Config
   static const banners = "/banners";

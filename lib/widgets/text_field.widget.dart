@@ -11,6 +11,7 @@ class TextFieldWidget extends StatefulWidget {
   final TextInputType keyboardType;
   final TextInputAction? textInputAction;
   final bool obscureText;
+  final bool suggestions;
   final bool showPrefix;
   final bool showSuffix;
   final String? prefixText;
@@ -43,6 +44,7 @@ class TextFieldWidget extends StatefulWidget {
     this.keyboardType = TextInputType.text,
     this.textInputAction,
     this.obscureText = false,
+    this.suggestions = true,
     this.showPrefix = false,
     this.showSuffix = false,
     this.prefixText,
@@ -204,9 +206,9 @@ class TextFieldWidgetState extends State<TextFieldWidget> {
           right: 24,
           bottom: 120,
         ),
-        autocorrect: !widget.obscureText,
-        enableSuggestions: !widget.obscureText,
-        enableIMEPersonalizedLearning: !widget.obscureText,
+        autocorrect: widget.suggestions && !widget.obscureText,
+        enableSuggestions: widget.suggestions && !widget.obscureText,
+        enableIMEPersonalizedLearning: widget.suggestions && !widget.obscureText,
         obscureText: !isVisible,
         focusNode: internalFocusNode,
         readOnly: widget.readOnly,

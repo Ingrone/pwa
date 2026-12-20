@@ -15,16 +15,14 @@ import 'package:pwa/widgets/text_field.widget.dart';
 import 'package:pwa/widgets/network_image.widget.dart';
 
 class LoginView extends StatefulWidget {
-  const LoginView({super.key, this.returnToCaller = false});
-
-  final bool returnToCaller;
+  const LoginView({super.key});
 
   @override
   State<LoginView> createState() => _LoginViewState();
 }
 
 class _LoginViewState extends State<LoginView> with WidgetsBindingObserver {
-  late final LoginViewModel loginViewModel;
+  final loginViewModel = LoginViewModel();
   final FocusNode _phoneFocusNode = FocusNode();
   final FocusNode _passwordFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
@@ -32,13 +30,6 @@ class _LoginViewState extends State<LoginView> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    loginViewModel = LoginViewModel(
-      onLoginSuccess: widget.returnToCaller
-          ? () {
-              if (mounted) Navigator.of(context).pop();
-            }
-          : null,
-    );
     WidgetsBinding.instance.addObserver(this);
     _phoneFocusNode.addListener(_handleFocusChange);
     _passwordFocusNode.addListener(_handleFocusChange);

@@ -3,11 +3,12 @@ import 'dart:math' as math;
 import 'package:carousel_slider/carousel_slider.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:pwa/constants/colors.dart';
 import 'package:pwa/constants/images.dart';
 import 'package:pwa/models/address.model.dart';
 import 'package:pwa/models/banner.dart' as promo;
 import 'package:pwa/models/coordinates.model.dart';
-import 'package:pwa/requests/travail.request.dart';
+import 'package:pwa/models/service_option.dart';
 import 'package:pwa/services/alert.service.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/utils/functions.dart' show buildFacebookSupportDialog;
@@ -15,10 +16,14 @@ import 'package:pwa/views/login.view.dart';
 import 'package:pwa/widgets/button.widget.dart';
 import 'package:pwa/widgets/network_image.widget.dart';
 import 'package:pwa/widgets/page_indicator.widget.dart';
-import 'package:pwa/widgets/web_view.widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+export 'package:pwa/models/service_option.dart' show ServiceOption;
+
 const _navy = Color(0xFF030744);
+const _exploreMessage =
+    'Our partners are getting ready to bring you exciting new experiences. '
+    'Stay tuned!';
 const _blue = Color(0xFF007BFF);
 const _pagePadding = 20.0;
 const _servicesHeaderHeight = 83.0;
@@ -213,14 +218,11 @@ class _ServicesHelpContent extends StatelessWidget {
             'conveniently.',
       ),
       (
-        ServiceOption.explore,
-        'Discover and book accommodations, tour packages, and local experiences.',
-      ),
-      (
         ServiceOption.eatOut,
         'Discover our partner eateries, book a ride, and contact them for '
             'advance orders.',
       ),
+      (ServiceOption.explore, _exploreMessage),
     ];
     return Center(
       child: ConstrainedBox(
@@ -279,22 +281,57 @@ class _ServicesHelpContent extends StatelessWidget {
   }
 }
 
-enum ServiceOption {
-  express(Icons.electric_rickshaw_outlined, 'Express', 'Exclusive Ride'),
-  errands(Icons.inventory_2_outlined, 'Errands', 'Pick & Drop'),
-  explore(Icons.explore_outlined, 'Explore', 'Stay & Tour'),
-  eatOut(Icons.restaurant_outlined, 'EatOut', 'Ride & Dine');
+class _ExplorePreview extends StatelessWidget {
+  const _ExplorePreview();
 
-  const ServiceOption(this.icon, this.label, this.subtitle);
-
-  final IconData icon;
-  final String label;
-  final String subtitle;
-
-  bool get canBook => this == express || this == eatOut;
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(color: _navy, fontSize: 14, height: 1.35),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(ServiceOption.explore.icon, color: _navy, size: 32),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'More to Explore',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    _exploreMessage,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 20),
+                  ActionButton(
+                    height: 38,
+                    borderRadius: 1000,
+                    text: 'Got It',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _ServiceGrid extends StatefulWidget {
+class _ServiceGrid extends StatelessWidget {
   const _ServiceGrid({
     required this.viewportAspectRatio,
     required this.selectedService,
@@ -303,99 +340,26 @@ class _ServiceGrid extends StatefulWidget {
   final double viewportAspectRatio;
   final ServiceOption selectedService;
 
-  @override
-  State<_ServiceGrid> createState() => _ServiceGridState();
-}
-
-class _ServiceGridState extends State<_ServiceGrid> {
-  bool _openingExplore = false;
-
-  Future<void> _openExplore() async {
-    if (_openingExplore) return;
-    setState(() => _openingExplore = true);
-    try {
-      if (!AuthService.isLoggedIn()) {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const LoginView(returnToCaller: true),
-          ),
-        );
-      }
-      if (!mounted || !AuthService.isLoggedIn()) return;
-
-      final url = await TravailRequest().createLaunchUrl();
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (context) => WebViewWidget(
-            title: 'Explore',
-            selectedUrl: url,
-            trailing: Tooltip(
-              message: 'Open in browser',
-              child: WidgetButton(
-                mouseCursor: SystemMouseCursors.click,
-                borderRadius: 24,
-                onTap: () async {
-                  try {
-                    if (await launchUrl(
-                      url,
-                      mode: LaunchMode.externalApplication,
-                      webOnlyWindowName: '_blank',
-                    )) {
-                      return;
-                    }
-                  } catch (_) {
-                    // Keep the webview available if the browser cannot open.
-                  }
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                          content: Text('Could not open the browser.')),
-                    );
-                  }
-                },
-                child: const SizedBox.square(
-                  dimension: 48,
-                  child: Icon(Icons.open_in_new, color: _navy),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    } catch (error) {
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error is TravailProfileRequired
-              ? 'Add your full name and a Philippine mobile number to your profile to use Explore.'
-              : 'Could not open Explore. Please try again.'),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _openingExplore = false);
-    }
-  }
-
   VoidCallback? _tapAction(BuildContext context, ServiceOption service) {
     return switch (service) {
-      ServiceOption.express => () => Navigator.of(context)
-          .pop<ServicesSelection>((service: service, dropoff: null)),
+      ServiceOption.express || ServiceOption.errands => () =>
+          Navigator.of(context)
+              .pop<ServicesSelection>((service: service, dropoff: null)),
       ServiceOption.eatOut => () => _openPartnerDropoff(
             context,
             service: service,
           ),
-      ServiceOption.explore =>
-        TravailRequest.isConfigured && !_openingExplore ? _openExplore : null,
-      ServiceOption.errands => null,
+      ServiceOption.explore => () => AlertService().showAppAlert(
+            isCustom: true,
+            customWidget: const _ExplorePreview(),
+          ),
     };
   }
 
   @override
   Widget build(BuildContext context) {
     // Give standard portrait viewports four columns between ratios 0.4 and 0.6.
-    final columns = (2 + widget.viewportAspectRatio * 5)
+    final columns = (2 + viewportAspectRatio * 5)
         .clamp(3, ServiceOption.values.length)
         .floor();
     return LayoutBuilder(
@@ -413,10 +377,7 @@ class _ServiceGridState extends State<_ServiceGrid> {
                 dimension: tileSize,
                 child: _ServiceTile(
                   service: service,
-                  selected:
-                      service == widget.selectedService && service.canBook,
-                  isLoading:
-                      service == ServiceOption.explore && _openingExplore,
+                  selected: service == selectedService && service.canBook,
                   onTap: _tapAction(context, service),
                 ),
               ),
@@ -431,19 +392,22 @@ class _ServiceTile extends StatelessWidget {
   const _ServiceTile({
     required this.service,
     required this.selected,
-    required this.isLoading,
     this.onTap,
   });
 
   final ServiceOption service;
   final bool selected;
-  final bool isLoading;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final onTap = this.onTap;
-    final foregroundColor = selected ? _blue : _navy;
+    final isExplore = service == ServiceOption.explore;
+    final foregroundColor = isExplore
+        ? Colors.grey
+        : selected
+            ? _blue
+            : _navy;
     final tile = Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       decoration: BoxDecoration(
@@ -458,17 +422,7 @@ class _ServiceTile extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isLoading)
-              const SizedBox.square(
-                dimension: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: _blue,
-                  semanticsLabel: 'Opening Explore',
-                ),
-              )
-            else
-              Icon(service.icon, color: foregroundColor, size: 22),
+            Icon(service.icon, color: foregroundColor, size: 22),
             const SizedBox(height: 4),
             Text(
               service.label,
@@ -503,9 +457,11 @@ class _ServiceTile extends StatelessWidget {
           ? tile
           : WidgetButton(
               borderRadius: 8,
-              mainColor:
-                  selected ? _blue.withValues(alpha: 0.08) : Colors.white,
+              mainColor: selected ? destinationIdleColor : Colors.white,
               useDefaultHoverColor: false,
+              suppressInteraction: isExplore,
+              mouseCursor:
+                  isExplore ? SystemMouseCursors.basic : MouseCursor.defer,
               onTap: onTap,
               child: tile,
             ),
@@ -527,21 +483,7 @@ class _PromotionsSection extends StatelessWidget {
     return FutureBuilder<List<promo.Banner>>(
       future: promotions,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: _pageContentPadding,
-                  child: _SectionTitle(_promosSectionTitle),
-                ),
-                SizedBox(height: _promotionHeadingGap),
-                Center(child: CircularProgressIndicator(color: _blue)),
-              ],
-            ),
-          );
-        }
+        final loading = snapshot.connectionState == ConnectionState.waiting;
         final slides = [
           for (final banner in snapshot.data ?? const <promo.Banner>[])
             if (sanitizeImageUrl(banner.photo).isNotEmpty)
@@ -579,14 +521,12 @@ class _PromotionsSection extends StatelessWidget {
                 wide && firstScreenImageHeight >= scrollableImageHeight / 4
                     ? firstScreenImageHeight
                     : scrollableImageHeight;
-            final imagesPerPage = wide
-                ? math.min(
-                    slides.length,
-                    ((contentWidth + _pagePadding) /
-                            (heightLimit + _pagePadding))
-                        .ceil(),
-                  )
+            final capacity = wide
+                ? ((contentWidth + _pagePadding) / (heightLimit + _pagePadding))
+                    .ceil()
                 : 1;
+            final imagesPerPage =
+                loading ? capacity : math.min(slides.length, capacity);
             final imageSize = math.min(
               heightLimit,
               (contentWidth - _pagePadding * (imagesPerPage - 1)) /
@@ -595,6 +535,42 @@ class _PromotionsSection extends StatelessWidget {
 
             if (imageSize <= 0) {
               return const SliverToBoxAdapter();
+            }
+
+            if (loading) {
+              return SliverToBoxAdapter(
+                child: Padding(
+                  padding: _pageContentPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        height: headingHeight,
+                        child: const Align(
+                          alignment: Alignment.centerLeft,
+                          child: _SectionTitle(_promosSectionTitle),
+                        ),
+                      ),
+                      const SizedBox(height: _promotionHeadingGap),
+                      Row(
+                        children: [
+                          for (var i = 0; i < imagesPerPage; i++) ...[
+                            if (i > 0) const SizedBox(width: _pagePadding),
+                            SizedBox.square(
+                              dimension: imageSize,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: const ColoredBox(
+                                    color: destinationIdleColor),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
             }
 
             return SliverToBoxAdapter(
@@ -895,13 +871,7 @@ class _PromotionCard extends StatelessWidget {
     }
     final artwork = IgnorePointer(
       child: SizedBox.expand(
-        child: NetworkImageWidget(
-          imageUrl: promotion.photo,
-          fit: BoxFit.contain,
-          errorWidget: (_, __, ___) => partner == null
-              ? const Text('Promotion image unavailable')
-              : const Icon(Icons.storefront_outlined, color: _navy),
-        ),
+        child: _ServiceImage(promotion.photo, showStoreIcon: partner != null),
       ),
     );
 
@@ -924,6 +894,28 @@ class _PromotionCard extends StatelessWidget {
   }
 }
 
+class _ServiceImage extends StatelessWidget {
+  const _ServiceImage(this.url, {this.showStoreIcon = true});
+
+  final String url;
+  final bool showStoreIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: destinationIdleColor,
+      child: NetworkImageWidget(
+        imageUrl: url,
+        fit: BoxFit.contain,
+        progressIndicatorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        errorWidget: (_, __, ___) => showStoreIcon
+            ? const Icon(Icons.storefront_outlined, color: _navy)
+            : const Text('Promotion image unavailable'),
+      ),
+    );
+  }
+}
+
 class _PartnerLogo extends StatelessWidget {
   const _PartnerLogo({
     required this.partner,
@@ -939,12 +931,7 @@ class _PartnerLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     final logo = SizedBox.square(
       dimension: size,
-      child: NetworkImageWidget(
-        imageUrl: partner.logo,
-        fit: BoxFit.contain,
-        errorWidget: (_, __, ___) =>
-            const Icon(Icons.storefront_outlined, color: _navy),
-      ),
+      child: _ServiceImage(partner.logo),
     );
     return circular
         ? ClipOval(child: logo)
@@ -991,7 +978,7 @@ class _PartnerDropoffDialogState extends State<_PartnerDropoffDialog> {
         'Where do you want to eat?',
         textAlign: TextAlign.center,
         style:
-            TextStyle(color: _navy, fontSize: 20, fontWeight: FontWeight.w600),
+            TextStyle(color: _navy, fontSize: 18, fontWeight: FontWeight.w600),
       ),
       content: SizedBox(
         width: 320,

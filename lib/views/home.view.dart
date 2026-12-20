@@ -8,9 +8,11 @@ import 'package:pwa/utils/data.dart';
 import 'package:stacked/stacked.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:pwa/views/map.view.dart';
 import 'package:pwa/views/load.view.dart';
 import 'package:pwa/utils/functions.dart';
+import 'package:pwa/constants/colors.dart';
 import 'package:pwa/constants/images.dart';
 import 'package:pwa/constants/lotties.dart';
 import 'package:pwa/views/login.view.dart';
@@ -28,6 +30,7 @@ import 'package:pwa/models/address.model.dart';
 import 'package:pwa/models/banner.dart' as promo;
 import 'package:pwa/widgets/button.widget.dart';
 import 'package:pwa/widgets/text_field.widget.dart';
+import 'package:pwa/widgets/errands_hint.widget.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/services/push.service.dart';
 import 'package:pwa/view_models/splash.vm.dart';
@@ -51,6 +54,8 @@ class HomeView extends StatefulWidget {
 }
 
 class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
+  static const _destinationTextColor = Color(0xFF030744);
+  static const double _bookingCardGap = 15;
   static final DateTime _phpStyleProfilePhotoStartDate = DateTime(2026, 6, 6);
   static const double _currentUserTopHalfVisibleFractionWeb = 0.55;
   static const double _currentUserTopHalfVisibleFractionMobile = 0.60;
@@ -58,6 +63,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   ValueNotifier<int> itemsIndex = ValueNotifier(0);
   final HomeViewModel homeViewModel = HomeViewModel();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final FocusNode _errandsNoteFocus = FocusNode();
   final ValueNotifier<double> _keyboardInsetNotifier = ValueNotifier(0);
   late Future<gmaps.LatLng?> _initialCenterFuture;
   Timer? _homeMapInteractionDelayTimer;
@@ -235,6 +241,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     }
     setState(() {
       _acceptedDefaultLocationFallback = false;
+      _selectedService = _selectedService.forDropoff(null);
     });
     await vm.recenterHomeMap(
       allowSinglePointFit: _acceptedDefaultLocationFallback,
@@ -315,7 +322,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   }
 
   Future<void> _openServices(HomeViewModel vm) async {
-    final showPromotions = !AuthService.inReviewMode() &&
+    if (!vm.canOpenServices) return;
+    final showPromotions =
         isBool(AppStrings.homeSettingsObject?["show_ad"] ?? true);
     final promotions = showPromotions ? _loadServicePromotions() : null;
     final selection = await Navigator.of(context).push<ServicesSelection>(
@@ -326,12 +334,12 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (!mounted || selection == null || !_isBookingSelectionFlow(vm)) {
+    if (!mounted || selection == null || !vm.canOpenServices) {
       return;
     }
     final (service: service, dropoff: branch) = selection;
     if (branch == null) {
-      _selectBookingService(service);
+      _selectBookingService(vm, service);
       return;
     }
 
@@ -342,19 +350,16 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       return;
     }
 
+    final destinationService = service ?? _selectedService.forDropoff(branch);
     final pickup = pickupAddress;
     if (pickup == null) {
-      if (service == ServiceOption.eatOut) {
-        setState(() {
-          _selectedService = ServiceOption.eatOut;
-          dropoffAddress = branch;
-        });
-      }
+      setState(() => dropoffAddress = branch);
+      _selectBookingService(vm, destinationService);
       showError("Please select a pickup location first");
       return;
     }
 
-    _selectBookingService(service);
+    _selectBookingService(vm, destinationService, deferPricing: true);
     await vm.previewSelectedRouteOnHome(
       pickup: pickup,
       dropoff: branch,
@@ -362,7 +367,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     );
   }
 
-  void _selectBookingService(ServiceOption? service) {
+  void _selectBookingService(HomeViewModel vm, ServiceOption? service,
+      {bool deferPricing = false}) {
     if (!mounted ||
         service == null ||
         !service.canBook ||
@@ -370,6 +376,67 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       return;
     }
     setState(() => _selectedService = service);
+    vm.selectErrandsBooking(service == ServiceOption.errands,
+        deferPricing: deferPricing);
+  }
+
+  Widget _buildErrandsNote(HomeViewModel vm) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, _bookingCardGap, 20, 0),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 800),
+        child: TextField(
+          controller: vm.errandsNoteController,
+          focusNode: _errandsNoteFocus,
+          onTapOutside: (_) => _errandsNoteFocus.unfocus(),
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          textCapitalization: TextCapitalization.sentences,
+          minLines: 1,
+          maxLines: HomeViewModel.errandsNoteMaxLines,
+          maxLength: HomeViewModel.errandsNoteMaxLength,
+          inputFormatters: [
+            TextInputFormatter.withFunction((oldValue, newValue) {
+              if (!newValue.composing.isCollapsed ||
+                  HomeViewModel.isErrandsNoteWithinLineLimit(newValue.text)) {
+                return newValue;
+              }
+              return oldValue;
+            }),
+          ],
+          style: const TextStyle(color: _destinationTextColor, fontSize: 14),
+          decoration: InputDecoration(
+            hint: ErrandsHint(
+              focusNode: _errandsNoteFocus,
+              controller: vm.errandsNoteController,
+            ),
+            hintStyle: const TextStyle(color: _destinationTextColor),
+            // Material 3 adds 4 more pixels between the prefix and the text.
+            prefixIcon: const Padding(
+              padding: EdgeInsets.only(left: 12, right: 4),
+              child: Icon(Icons.trip_origin, color: _destinationTextColor),
+            ),
+            prefixIconConstraints: const BoxConstraints(minWidth: 40),
+            filled: true,
+            fillColor: WidgetStateColor.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? Colors.white
+                  : destinationIdleColor,
+            ),
+            hoverColor: Colors.transparent,
+            counterText: '',
+            enabledBorder: const OutlineInputBorder(
+              borderSide: BorderSide(color: destinationIdleColor),
+              borderRadius: BorderRadius.all(Radius.circular(8)),
+            ),
+            focusedBorder: const OutlineInputBorder(
+              borderSide: BorderSide(color: Color(0xFF007BFF)),
+              borderRadius: BorderRadius.all(Radius.circular(8)),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   String _currentUserPhotoFileName() {
@@ -1437,7 +1504,11 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       pickupAddress = preservedPickup;
       vm.restorePickupDisplay();
     }
-    setState(() {});
+    setState(() {
+      if (!isPickupFlow) {
+        _selectedService = _selectedService.forDropoff(dropoffAddress);
+      }
+    });
 
     if (!_isBookingSelectionFlow(vm) || pickupAddress == null) {
       return;
@@ -1504,6 +1575,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     if (pickup is! Address || dropoff is! Address) {
       return;
     }
+    setState(() => _selectedService = _selectedService.forDropoff(dropoff));
     await vm.previewSelectedRouteOnHome(
       pickup: pickup,
       dropoff: dropoff,
@@ -1527,8 +1599,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     availableDriver = null;
     vm.selectedVehicle = null;
     vm.vehicleTypes = [];
-    vm.appliedCoupon = null;
-    vm.promoCodeTEC.clear();
+    vm.resetRoutePromos();
     locUnavailable = false;
 
     if (isPickup) {
@@ -1536,6 +1607,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       vm.clearPickupDisplayState();
     } else {
       dropoffAddress = null;
+      _selectedService = _selectedService.forDropoff(null);
       if (pickupAddress != null) {
         vm.syncPickupDisplayFromAddress();
       } else {
@@ -1771,161 +1843,171 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     );
   }
 
-  void _showPromoDialog(HomeViewModel vm) {
-    bool isApplyingPromo = false;
+  Future<void> _showPromoDialog(HomeViewModel vm) async {
+    if (vm.checkingPromo || vm.isPreparing) {
+      showError('Please wait while we check your trip.');
+      return;
+    }
+    var applying = false;
+    String? error;
+    String? message;
     vm.promoCodeTEC.text = vm.appliedCoupon?.code ?? vm.promoCodeTEC.text;
-    AlertService().showAppAlert(
+    await AlertService().showAppAlert(
       isCustom: true,
       customWidget: StatefulBuilder(
-        builder: (context, dialogSetState) {
-          final mediaQuery = MediaQuery.of(context);
+        builder: (context, update) {
+          final route = ModalRoute.of(context);
+          final navigator = Navigator.of(context);
+          bool active() =>
+              mounted && context.mounted && route?.isCurrent == true;
+          void remove() {
+            vm.clearAppliedPromo();
+            update(() => error = null);
+          }
+
+          Future<void> submit() async {
+            if (applying) return;
+            if (vm.appliedCoupon != null) {
+              remove();
+              return;
+            }
+            FocusManager.instance.primaryFocus?.unfocus();
+            update(() {
+              applying = true;
+              error = null;
+            });
+            try {
+              final result = await vm.applyPromoCode(
+                vm.promoCodeTEC.text,
+                stillOpen: active,
+              );
+              if (!active()) return;
+              if (result == null) {
+                update(() {
+                  applying = false;
+                  error = 'Trip changed. Please check the promo again.';
+                });
+                return;
+              }
+              message = result.areaMessage;
+              navigator.pop();
+            } catch (e) {
+              if (!active()) return;
+              update(() {
+                applying = false;
+                error = cleanErrorMessage(e);
+              });
+            }
+          }
+
+          final applied = vm.appliedCoupon != null;
           return AnimatedPadding(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             padding: EdgeInsets.only(
               top: 24,
-              bottom: mediaQuery.viewInsets.bottom,
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
             ),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: kIsWeb
-                  ? null
-                  : () {
-                      FocusManager.instance.primaryFocus?.unfocus();
+            child: Container(
+              width: (MediaQuery.sizeOf(context).width - 70).clamp(0, 420),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('Enter Promo Code',
+                      style: TextStyle(
+                        height: 1,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF030744),
+                      )),
+                  const SizedBox(height: 16),
+                  TextFieldWidget(
+                    controller: vm.promoCodeTEC,
+                    floatLabel: false,
+                    hintText: 'Promo Code',
+                    labelText: 'Promo Code',
+                    textCapitalization: TextCapitalization.characters,
+                    keyboardType: TextInputType.visiblePassword,
+                    textInputAction: TextInputAction.done,
+                    suggestions: false,
+                    readOnly: applying || applied,
+                    onSubmitted: (_) {
+                      if (!applied) submit();
                     },
-              child: Container(
-                width: (mediaQuery.size.width - 70).clamp(0, 420),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.all(
-                    Radius.circular(16),
+                    onChanged: (value) {
+                      final upper = value.toUpperCase();
+                      if (value != upper) {
+                        vm.promoCodeTEC.value = TextEditingValue(
+                          text: upper,
+                          selection:
+                              TextSelection.collapsed(offset: upper.length),
+                        );
+                      }
+                      if (error != null) update(() => error = null);
+                    },
+                    autoFocus: !applied,
+                    maxLines: 1,
+                    minLines: 1,
                   ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        "Enter Promo Code",
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          height: 1,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF030744),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      TextFieldWidget(
-                        controller: vm.promoCodeTEC,
-                        floatLabel: false,
-                        hintText: "Promo Code",
-                        labelText: "Promo Code",
-                        textCapitalization: TextCapitalization.characters,
-                        keyboardType: TextInputType.visiblePassword,
-                        textInputAction: TextInputAction.done,
-                        obscureText: false,
-                        showPrefix: false,
-                        showSuffix: vm.appliedCoupon != null,
-                        suffixIcon: Icons.close,
-                        onChanged: (value) {
-                          final upperValue = value.toUpperCase();
-                          if (value == upperValue) {
-                            return;
-                          }
-                          vm.promoCodeTEC.value = TextEditingValue(
-                            text: upperValue,
-                            selection: TextSelection.collapsed(
-                              offset: upperValue.length,
-                            ),
-                          );
-                        },
-                        onSuffixTap: () {
-                          dialogSetState(() {
-                            vm.clearAppliedPromo();
-                          });
-                        },
-                        autoFocus: true,
-                        maxLines: 1,
-                        minLines: 1,
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 46,
-                        child: WidgetButton(
-                          borderRadius: 12,
-                          mainColor: vm.appliedCoupon != null
-                              ? Colors.red
-                              : isApplyingPromo
-                                  ? const Color(0xFF007BFF)
-                                      .withValues(alpha: 0.6)
-                                  : const Color(0xFF007BFF),
-                          useDefaultHoverColor: false,
-                          onTap: () async {
-                            if (isApplyingPromo) {
-                              return;
-                            }
-                            FocusManager.instance.primaryFocus?.unfocus();
-                            if (vm.appliedCoupon != null) {
-                              dialogSetState(() {
-                                vm.clearAppliedPromo();
-                              });
-                              return;
-                            }
-                            final promoCode = vm.promoCodeTEC.text;
-                            dialogSetState(() {
-                              isApplyingPromo = true;
-                            });
-                            try {
-                              final resolvedPromo =
-                                  await vm.resolvePromoCode(promoCode);
-                              if (!mounted) {
-                                return;
-                              }
-                              Get.back();
-                              unawaited(Future<void>.delayed(
-                                const Duration(milliseconds: 240),
-                                () async {
-                                  if (!mounted) {
-                                    return;
-                                  }
-                                  vm.applyResolvedPromoCode(
-                                    resolvedPromo.coupon,
-                                    resolvedPromo.code,
-                                  );
-                                },
-                              ));
-                            } catch (e) {
-                              dialogSetState(() {
-                                isApplyingPromo = false;
-                              });
-                              showError(e);
-                            }
-                            return;
-                          },
-                          child: Center(
-                            child: Text(
-                              vm.appliedCoupon != null ? "Remove" : "Apply",
-                              style: const TextStyle(
-                                height: 1,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  if (error != null || vm.appliedCoupon?.areaMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(error ?? vm.appliedCoupon!.areaMessage!,
+                          style: TextStyle(
+                              color:
+                                  error == null ? Colors.green : Colors.red)),
+                    ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: WidgetButton(
+                      borderRadius: 12,
+                      mainColor: applied ? Colors.red : const Color(0xFF007BFF),
+                      useDefaultHoverColor: false,
+                      onTap: submit,
+                      child: Center(
+                          child: applying
+                              ? const SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white))
+                              : Text(
+                                  applied
+                                      ? 'Remove'
+                                      : error != null || vm.promoRetryPending
+                                          ? 'Retry'
+                                          : 'Apply',
+                                  style: const TextStyle(
+                                      height: 1,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white))),
+                    ),
                   ),
-                ),
+                  if (!applied && vm.promoRetryPending && !applying)
+                    TextButton(
+                        onPressed: () {
+                          vm.clearAppliedPromo();
+                          Navigator.of(context).pop();
+                        },
+                        child: const Text('Continue without promo')),
+                ]),
               ),
             ),
           );
         },
       ),
     );
+    vm.cancelDismissedPromoCheck();
+    if (mounted && message?.trim().isNotEmpty == true) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message!)));
+    }
   }
 
   @override
@@ -1935,6 +2017,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     homeViewModel.showMapLoadingIndicator
         .removeListener(_handleHomeMapLoadingIndicatorChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _errandsNoteFocus.dispose();
     _keyboardInsetNotifier.dispose();
     itemsIndex.dispose();
     super.dispose();
@@ -1957,7 +2040,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             vm.completedReceiptOrder?.bookingSourceLabel ?? ongoingSourceLabel;
         return Scaffold(
           key: _scaffoldKey,
-          resizeToAvoidBottomInset: false,
+          resizeToAvoidBottomInset:
+              vm.isErrandsBooking && _isBookingSelectionFlow(vm),
           drawer: isIOSLikeBrowser()
               ? null
               : _buildHomeDrawer(
@@ -2157,6 +2241,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                             });
                                           },
                                           onCameraMoveStart: () {
+                                            if (_errandsNoteFocus.hasFocus) return;
                                             try {
                                               final hasPickupAndDropoff =
                                                   pickupAddress != null &&
@@ -2178,6 +2263,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                             }
                                           },
                                           onCameraMove: (center) {
+                                            if (_errandsNoteFocus.hasFocus) return;
                                             try {
                                               FocusManager.instance.primaryFocus
                                                   ?.unfocus();
@@ -2411,7 +2497,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                       ValueListenableBuilder<bool>(
                                         valueListenable: vm.showServicesButton,
                                         builder: (_, showServicesButton, __) {
-                                          if (!showServicesButton) {
+                                          if (!showServicesButton ||
+                                              !vm.canOpenServices) {
                                             return const SizedBox.shrink();
                                           }
                                           return Positioned(
@@ -3078,7 +3165,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                 ValueListenableBuilder<bool>(
                                   valueListenable: vm.showBottomUi,
                                   builder: (_, showBottomUi, __) {
-                                    return RepaintBoundary(
+                                    final bookingPanel = RepaintBoundary(
                                       child: Container(
                                         decoration: BoxDecoration(
                                           color: showBottomUi
@@ -3186,6 +3273,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                         onTap:
                                                                             () {
                                                                           if (locUnavailable) {
+                                                                            _selectedService = _selectedService.forDropoff(null);
                                                                             vm.resetUnavailableLocationState();
                                                                           } else {
                                                                             _returnHomeUsingStartupFlow(vm);
@@ -3256,7 +3344,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                     maxWidth: 800,
                                                                                   ),
                                                                                   child: Text(
-                                                                                    "#${vm.ongoingOrder!.id}  |  ${() {
+                                                                                    "${vm.ongoingOrder!.id}  |  ${() {
                                                                                       if (vm.ongoingOrder?.status == "pending") {
                                                                                         if (vm.ongoingOrder!.driver == null) {
                                                                                           return "Finding a driver";
@@ -3546,6 +3634,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                               (v) => v.slug == "tricycle",
                                                                               orElse: () => gVehicleTypes.first,
                                                                             );
+                                                                            final labels = vm.homeBookingLabels(previewVehicle, _selectedService);
                                                                             final squareSize =
                                                                                 bookingCardSize;
                                                                             final tricycleCard =
@@ -3589,7 +3678,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                         height: 8,
                                                                                       ),
                                                                                       Text(
-                                                                                        _selectedService.label,
+                                                                                        labels.title,
                                                                                         style: const TextStyle(
                                                                                           height: 1.05,
                                                                                           fontSize: 14,
@@ -3602,7 +3691,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                       FittedBox(
                                                                                         fit: BoxFit.scaleDown,
                                                                                         child: Text(
-                                                                                          _selectedService.subtitle,
+                                                                                          labels.subtitle,
                                                                                           style: const TextStyle(
                                                                                             height: 1.05,
                                                                                             fontSize: 12,
@@ -3774,7 +3863,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                                   isBool(
                                                                                                     AuthService.currentUser?.isProvider,
                                                                                                   )
-                                                                                                      ? "Staff"
+                                                                                                      ? (vm.checkingPromo ? "Checking…" : "Staff")
                                                                                                       : vm.promoSelectionLabel,
                                                                                                   textAlign: TextAlign.center,
                                                                                                   style: TextStyle(
@@ -3828,7 +3917,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                   ),
                                                                                 ),
                                                                                 const SizedBox(
-                                                                                  width: 15,
+                                                                                  width: _bookingCardGap,
                                                                                 ),
                                                                                 WidgetButton(
                                                                                   onTap: () {
@@ -3943,6 +4032,9 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                 ),
                                                               ],
                                                             ),
+                                                  if (vm.isErrandsBooking &&
+                                                      _isBookingSelectionFlow(vm))
+                                                    _buildErrandsNote(vm),
                                                   Padding(
                                                     padding: const EdgeInsets
                                                         .symmetric(
@@ -4228,8 +4320,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                             vm.ongoingOrder !=
                                                                     null
                                                                 ? Colors.white
-                                                                : const Color(
-                                                                    0xFFEAF1FE),
+                                                                : destinationIdleColor,
                                                         child: SizedBox(
                                                           height: 50,
                                                           child: Row(
@@ -4261,9 +4352,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                   style:
                                                                       const TextStyle(
                                                                     color:
-                                                                        Color(
-                                                                      0xFF030744,
-                                                                    ),
+                                                                        _destinationTextColor,
                                                                   ),
                                                                 ),
                                                               ),
@@ -4600,7 +4689,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                     : "${vm.selectedVehicle?.kmDistance?.toStringAsFixed(0)} km"
                                                                                 : vm.isPreparing
                                                                                     ? "•••"
-                                                                                    : "${formatBookingFare(vm.displayedPreBookingFare)} ${vm.paymentId == 1 ? "Cash" : "Load"}",
+                                                                                    : "${formatBookingFare(vm.displayedPreBookingFare)} ${vm.paymentMethodLabel}",
                                                                     textAlign:
                                                                         TextAlign
                                                                             .center,
@@ -4626,6 +4715,24 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                   ),
                                                 ],
                                               ),
+                                      ),
+                                    );
+                                    if (!vm.isErrandsBooking ||
+                                        !_isBookingSelectionFlow(vm)) {
+                                      return bookingPanel;
+                                    }
+                                    final availableHeight = mediaQuery.size.height -
+                                        mediaQuery.padding.top -
+                                        mediaQuery.viewInsets.bottom;
+                                    return ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxHeight: availableHeight.clamp(
+                                          0.0,
+                                          double.infinity,
+                                        ),
+                                      ),
+                                      child: SingleChildScrollView(
+                                        child: bookingPanel,
                                       ),
                                     );
                                   },
@@ -4949,7 +5056,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                           height: 12,
                                                         ),
                                                         Text(
-                                                          "#${vm.completedReceiptOrder?.id}",
+                                                          "${vm.completedReceiptOrder?.id}",
                                                           style:
                                                               const TextStyle(
                                                             height: 1.15,

@@ -15,7 +15,14 @@ import 'package:pwa/services/storage.service.dart';
 
 class AuthService {
   static String? bearerToken;
-  static User? currentUser;
+  static User? _currentUser;
+  static User? get currentUser => _currentUser;
+  static set currentUser(User? user) {
+    final changed = _currentUser?.id != user?.id;
+    _currentUser = user;
+    if (changed || user == null) clearLoadBalance();
+  }
+
   static bool _upgradeDismissedForSession = false;
   static String? _dismissedUpgradeRuleSignature;
 
@@ -153,13 +160,8 @@ class AuthService {
     if (Get.isDialogOpen == true) {
       Get.back();
     }
-    const deviceIdKey = StorageService.travailDeviceIdKey;
-    final deviceId = StorageService.prefs?.getString(deviceIdKey);
     await StorageService.rxPrefs?.clear();
     await StorageService.prefs?.clear();
-    if (deviceId != null) {
-      await StorageService.prefs?.setString(deviceIdKey, deviceId);
-    }
     dropoffAddress = null;
     pickupAddress = null;
     currentUser = null;

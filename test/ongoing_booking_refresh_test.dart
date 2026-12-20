@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pwa/constants/api.dart';
+import 'package:pwa/constants/strings.dart';
 import 'package:pwa/models/api_response.model.dart';
+import 'package:pwa/models/coupon.model.dart';
 import 'package:pwa/models/order.model.dart';
 import 'package:pwa/models/taxi_order.model.dart';
 import 'package:pwa/models/user.model.dart';
@@ -41,14 +43,19 @@ class _CurrentOrderRequest extends TaxiRequest {
 }
 
 class _BookingSubmissionRequest extends TaxiRequest {
+  _BookingSubmissionRequest({this.expectedTotal = 150});
+
+  final double expectedTotal;
   final booking = Completer<ApiResponse>();
   Order? currentOrder;
+  Map<String, dynamic>? submittedParams;
 
   @override
   Future<ApiResponse> placeNewOrderRequest({
     required Map<String, dynamic> params,
   }) {
-    expect(params['total'], 150);
+    expect(params['total'], expectedTotal);
+    submittedParams = params;
     return booking.future;
   }
 
@@ -74,6 +81,108 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   setUp(() => bookingId = 0);
+
+  for (final partner in [false, true]) {
+    test('Errands sends its note and base fare for partner=$partner', () async {
+      final previousUser = AuthService.currentUser;
+      final previousSettings = AppStrings.homeSettingsObject;
+      AuthService.currentUser =
+          User(id: 123, name: 'Test', isProvider: partner);
+      AppStrings.homeSettingsObject = {'hasLuggageFee': '35'};
+      addTearDown(() {
+        AuthService.currentUser = previousUser;
+        AppStrings.homeSettingsObject = previousSettings;
+      });
+      final baseFare = partner ? 114.0 : 100.0;
+      final request = _BookingSubmissionRequest(expectedTotal: baseFare);
+      final vm = _BookingFareHomeViewModel()
+        ..selectedVehicle = VehicleType(
+          total: 100,
+          partnerFee: partner ? 4 : null,
+          partnerMarkupAmount: partner ? 10 : null,
+        )
+        ..taxiRequest = request;
+      addTearDown(vm.dispose);
+      vm.selectErrandsBooking(true);
+      expect(vm.displayedPreBookingFare, baseFare + 35);
+      expect(vm.usesEstimatedErrandsFee, isFalse);
+      vm.errandsNoteController.text = '  \n  ';
+      await vm.placeNewOrder(manageLoading: false);
+      expect(request.submittedParams, isNull);
+
+      vm.errandsNoteController.text = 'First\nSecond\nThird\nFourth';
+      await vm.placeNewOrder(manageLoading: false);
+      expect(request.submittedParams, isNull);
+
+      vm.errandsNoteController.text = '  Pick up the parcel.\nAsk for Ana.  ';
+      final submission = vm.placeNewOrder(manageLoading: false);
+      expect(request.submittedParams, containsPair('has_luggage', true));
+      expect(request.submittedParams, containsPair('quantity', 1));
+      expect(request.submittedParams,
+          containsPair('note', 'Pick up the parcel.\nAsk for Ana.'));
+      expect(request.submittedParams,
+          containsPair('sub_total', partner ? 104 : 100));
+      expect(vm.displayedPreBookingFare, baseFare + 35);
+
+      request.currentOrder = Order(
+        id: 123,
+        code: 'SYNTHETIC',
+        status: 'pending',
+        total: 128,
+        taxiOrder: TaxiOrder(luggageFee: 28),
+      );
+      request.booking.complete(ApiResponse(
+        code: 200,
+        message: 'Success',
+        body: const {
+          'order': {'id': 123}
+        },
+      ));
+      await submission;
+      expect(vm.displayedPendingDriverOngoingOrderFare, 128);
+      expect(vm.errandsNoteController.text, isEmpty);
+      vm.selectErrandsBooking(false);
+      expect(vm.displayedPreBookingFare, baseFare);
+    });
+  }
+
+  test('Errands applies percentage coupons to the estimated gross fare', () {
+    final previousUser = AuthService.currentUser;
+    final previousSettings = AppStrings.homeSettingsObject;
+    AuthService.currentUser = User(name: 'Test', isProvider: false);
+    AppStrings.homeSettingsObject = {};
+    final vm = HomeViewModel()
+      ..selectedVehicle = VehicleType(total: 100)
+      ..appliedCoupon = const Coupon(
+        percentage: 1,
+        discount: 10,
+        minOrderAmount: 120,
+      );
+    addTearDown(() {
+      vm.dispose();
+      AuthService.currentUser = previousUser;
+      AppStrings.homeSettingsObject = previousSettings;
+    });
+    vm.selectErrandsBooking(true);
+    expect(vm.displayedPreBookingFare, 117);
+    expect(vm.usesEstimatedErrandsFee, isTrue);
+  });
+
+  test('booking HTTP request preserves the luggage JSON boolean', () async {
+    final request = TaxiRequest();
+    addTearDown(() => request.dio.close(force: true));
+    request.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        expect(options.uri.path, endsWith(Api.bookingSubmit));
+        expect(options.data['has_luggage'], isFalse);
+        expect(options.data['quantity'], 0);
+        handler.resolve(Response(requestOptions: options, statusCode: 200));
+      },
+    ));
+    await request.placeNewOrderRequest(
+      params: {'has_luggage': false, 'quantity': 0},
+    );
+  });
 
   test('parses a valid current booking', () async {
     final request = _CurrentOrderRequest(200, {

@@ -12,10 +12,12 @@ class HistoryView extends StatefulWidget {
   const HistoryView(
     this.hvm, {
     this.onUseHistoryRoute,
+    this.createViewModel = HistoryViewModel.new,
     super.key,
   });
 
   final HomeViewModel hvm;
+  final HistoryViewModel Function() createViewModel;
   final VoidCallback? onUseHistoryRoute;
 
   @override
@@ -23,7 +25,7 @@ class HistoryView extends StatefulWidget {
 }
 
 class _HistoryViewState extends State<HistoryView> {
-  final HistoryViewModel vm = HistoryViewModel();
+  late final HistoryViewModel vm = widget.createViewModel();
   final ScrollController _scrollController = ScrollController();
   bool _isLoadingMore = false;
   bool _isRefreshing = false;
@@ -43,14 +45,20 @@ class _HistoryViewState extends State<HistoryView> {
   _loadMore() async {
     setState(() => _isLoadingMore = true);
     await vm.getOrders(initialLoading: false);
-    setState(() => _isLoadingMore = false);
+    if (mounted) setState(() => _isLoadingMore = false);
   }
 
   _refresh() async {
     if (_isRefreshing) return;
     setState(() => _isRefreshing = true);
     await vm.getOrders();
-    setState(() => _isRefreshing = false);
+    if (mounted) setState(() => _isRefreshing = false);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -66,110 +74,129 @@ class _HistoryViewState extends State<HistoryView> {
             padding: EdgeInsets.only(
               top: mediaQuery.padding.top,
             ),
-            child: Column(
-              children: [
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const SizedBox(width: 4),
-                    WidgetButton(
-                      onTap: () {
-                        Get.back();
-                      },
-                      child: const SizedBox(
-                        width: 58,
-                        height: 58,
-                        child: Center(
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              top: 2,
-                              right: 4,
-                              bottom: 2,
-                            ),
-                            child: Icon(
-                              Icons.chevron_left,
-                              color: Color(0xFF030744),
-                              size: 38,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    const Text(
-                      "History",
-                      style: TextStyle(
-                        height: 1,
-                        fontSize: 25,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF030744),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Divider(
-                  height: 1,
-                  thickness: 1,
-                  color: const Color(0xFF030744).withValues(alpha: 0.15),
-                ),
-                Expanded(
-                  child: vm.isBusy
-                      ? Column(
-                          children: [
-                            LinearProgressIndicator(
-                              color: const Color(
-                                0xFF007BFF,
-                              ),
-                              backgroundColor: const Color(
-                                0xFF007BFF,
-                              ).withValues(alpha: 0.25),
-                            ),
-                          ],
-                        )
-                      : vm.hasError
-                          ? _buildErrorWidget()
-                          : vm.orders.isEmpty
-                              ? _buildEmptyWidget()
-                              : ListViewWidget(
-                                  items: vm.orders,
-                                  controller: _scrollController,
-                                  isLoadingMore: _isLoadingMore,
-                                  onRefresh: _refresh,
-                                  currentPage: vm.queryPage,
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
-                                    12,
-                                    20,
-                                    12,
-                                  ),
-                                  removeFirstItemTopPadding: true,
-                                  removeLastItemBottomPadding: true,
-                                  itemBuilder: (context, order, index) {
-                                    return OrderListItem(
-                                      order: order,
-                                      hvm: widget.hvm,
-                                      onUseHistoryRoute:
-                                          widget.onUseHistoryRoute,
-                                      onTap: () {
-                                        if (!AuthService.inReviewMode()) {
-                                          vm.openOrderDetails(
-                                            order: order,
-                                            hvm: widget.hvm,
-                                            onUseHistoryRoute:
-                                                widget.onUseHistoryRoute,
-                                          );
-                                        }
-                                      },
-                                    );
-                                  },
-                                ),
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // The web viewport can briefly collapse during a resize or restart.
+                const headerHeight = 12 + 58 + 12 + 1;
+                if (constraints.maxWidth < 160 ||
+                    constraints.maxHeight < headerHeight + 4) {
+                  return const SizedBox.shrink();
+                }
+                return _buildHistory();
+              },
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildHistory() {
+    return Column(
+      children: [
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const SizedBox(width: 4),
+            WidgetButton(
+              onTap: () {
+                Get.back();
+              },
+              child: const SizedBox(
+                width: 58,
+                height: 58,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      top: 2,
+                      right: 4,
+                      bottom: 2,
+                    ),
+                    child: Icon(
+                      Icons.chevron_left,
+                      color: Color(0xFF030744),
+                      size: 38,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Flexible(
+              child: Text(
+                "History",
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  height: 1,
+                  fontSize: 25,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF030744),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Divider(
+          height: 1,
+          thickness: 1,
+          color: const Color(0xFF030744).withValues(alpha: 0.15),
+        ),
+        Expanded(
+          child: vm.isBusy
+              ? Column(
+                  children: [
+                    LinearProgressIndicator(
+                      color: const Color(
+                        0xFF007BFF,
+                      ),
+                      backgroundColor: const Color(
+                        0xFF007BFF,
+                      ).withValues(alpha: 0.25),
+                    ),
+                  ],
+                )
+              : vm.hasError
+                  ? Center(
+                      child: SingleChildScrollView(child: _buildErrorWidget()))
+                  : vm.orders.isEmpty
+                      ? Center(
+                          child:
+                              SingleChildScrollView(child: _buildEmptyWidget()))
+                      : ListViewWidget(
+                          items: vm.orders,
+                          controller: _scrollController,
+                          isLoadingMore: _isLoadingMore,
+                          onRefresh: _refresh,
+                          currentPage: vm.queryPage,
+                          padding: const EdgeInsets.fromLTRB(
+                            20,
+                            12,
+                            20,
+                            12,
+                          ),
+                          removeFirstItemTopPadding: true,
+                          removeLastItemBottomPadding: true,
+                          itemBuilder: (context, order, index) {
+                            return OrderListItem(
+                              order: order,
+                              hvm: widget.hvm,
+                              onUseHistoryRoute: widget.onUseHistoryRoute,
+                              onTap: () {
+                                if (!AuthService.inReviewMode()) {
+                                  vm.openOrderDetails(
+                                    order: order,
+                                    hvm: widget.hvm,
+                                    onUseHistoryRoute: widget.onUseHistoryRoute,
+                                  );
+                                }
+                              },
+                            );
+                          },
+                        ),
+        ),
+      ],
     );
   }
 

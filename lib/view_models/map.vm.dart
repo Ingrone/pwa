@@ -439,12 +439,8 @@ class MapViewModel extends BaseViewModel {
             if (requestGeneration != _selectionGeneration) {
               return;
             }
-            _setSelectedAddressSafely(Address(
-              coordinates: Coordinates(
-                double.parse("${initLatLng?.lat ?? defaultLatLng.lat}"),
-                double.parse("${initLatLng?.lng ?? defaultLatLng.lng}"),
-              ),
-            ));
+            // A failed lookup must not substitute the device location for the pin.
+            _setSelectedAddressSafely(null);
             _setVisualPlaceholderSafely(null);
             ApiResponse apiResponse =
                 await taxiRequest.locationAvailableRequest(
@@ -501,6 +497,7 @@ class MapViewModel extends BaseViewModel {
     }
     setBusyForObject(selectedAddress.value, true);
     try {
+      final generation = _selectionGeneration;
       var resolvedAddress = address;
       if (address.gMapPlaceId != null) {
         try {
@@ -509,13 +506,10 @@ class MapViewModel extends BaseViewModel {
           // Fall back to the provided place summary when details fail.
         }
       }
+      if (generation != _selectionGeneration) return;
       _setSelectedAddressSafely(resolvedAddress);
       _setVisualPlaceholderSafely(null);
-      if (isPickup) {
-        pickupAddress = resolvedAddress;
-      } else {
-        dropoffAddress = resolvedAddress;
-      }
+      // MapView commits the selected address only on confirmation.
       if (_map != null) {
         final currentZoom = _map!.zoom;
         final nextCenter = gmaps.LatLng(

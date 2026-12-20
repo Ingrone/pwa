@@ -3000,7 +3000,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
                                     Text(
-                                      "#${widget.order.id}",
+                                      "${widget.order.id}",
                                       style: const TextStyle(
                                         height: 1,
                                         fontSize: 25,

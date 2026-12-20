@@ -7,6 +7,7 @@ import 'package:pwa/constants/strings.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/services/storage.service.dart';
 import 'package:pwa/utils/data.dart';
+import 'package:pwa/utils/booking_text.dart';
 import 'package:pwa/utils/functions.dart';
 
 class PushService {
@@ -59,19 +60,13 @@ class PushService {
   }
 
   static String _parseNotificationBody(String body) {
-    final parsed = body.replaceAll(
-      RegExp(r'ride booking', caseSensitive: false),
-      'booking',
-    );
+    final parsed = formatBookingNotification(body);
     _notifDebug('web parse body raw=$body parsed=$parsed');
     return parsed;
   }
 
   static String _parseNotificationTitle(String title) {
-    final parsed = title.replaceAll(
-      RegExp(r'ride booking', caseSensitive: false),
-      'booking',
-    );
+    final parsed = formatBookingNotification(title);
     final normalizedTitle =
         parsed.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
     if (normalizedTitle.contains('ride status update')) {

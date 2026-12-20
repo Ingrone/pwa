@@ -107,6 +107,7 @@ class HttpService {
     String url,
     dynamic body, {
     bool includeHeaders = true,
+    Set<String> jsonBooleanFields = const {},
   }) async {
     final uri = _buildUri(url);
     final options = includeHeaders
@@ -126,7 +127,7 @@ class HttpService {
       return _handleResponse(
         await dio.post(
           uri,
-          data: _convertBool(body),
+          data: _convertBool(body, jsonBooleanFields: jsonBooleanFields),
           options: options,
         ),
         requestStartedAt: requestStartedAt,
@@ -312,10 +313,13 @@ class HttpService {
     }
   }
 
-  Map<String, dynamic> _convertBool(dynamic body) {
+  Map<String, dynamic> _convertBool(
+    dynamic body, {
+    Set<String> jsonBooleanFields = const {},
+  }) {
     if (body is Map<String, dynamic>) {
       body.forEach((key, value) {
-        if (value is bool) {
+        if (value is bool && !jsonBooleanFields.contains(key)) {
           body[key] = value ? "1" : "0";
         }
       });

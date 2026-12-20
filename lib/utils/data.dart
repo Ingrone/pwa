@@ -11,7 +11,21 @@ import 'package:pwa/services/storage.service.dart';
 import 'package:pwa/utils/map_types.dart' as gmaps;
 import 'package:pwa/models/available_driver.model.dart';
 
-Load? gLoad;
+final loadBalanceNotifier = ValueNotifier<Load?>(null);
+Load? get gLoad => loadBalanceNotifier.value;
+int _balanceRequest = 0;
+
+int beginBalanceRequest() => ++_balanceRequest;
+
+void publishBalance(int request, Load balance) {
+  if (request == _balanceRequest) loadBalanceNotifier.value = balance;
+}
+
+void clearLoadBalance() {
+  _balanceRequest++;
+  loadBalanceNotifier.value = null;
+}
+
 dynamic cameras;
 String? version;
 String? fcmToken;
