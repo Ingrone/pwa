@@ -4,7 +4,7 @@ import 'package:pwa/models/order.model.dart';
 
 enum ServiceOption {
   express(Icons.electric_rickshaw_outlined, 'Express', 'Exclusive Ride'),
-  errands(Icons.inventory_2_outlined, 'Errands', 'Pick & Drop'),
+  errands(Icons.inventory_2_outlined, 'Errand', 'Pick & Drop'),
   eatOut(Icons.restaurant_outlined, 'Eat Out', 'Ride & Dine'),
   explore(Icons.explore_outlined, 'Explore', 'Stay Tuned');
 
@@ -32,6 +32,12 @@ enum ServiceOption {
             (order.quantity ?? 0) > 0 &&
             order.note?.trim().isNotEmpty == true)) {
       return errands;
+    }
+    switch (order.taxiOrder?.tripDetails?.bookingService) {
+      case 'eat_out':
+        return eatOut;
+      case 'express':
+        return express;
     }
     return _matchesPartner(order.taxiOrder?.dropoffAddress) ? eatOut : express;
   }

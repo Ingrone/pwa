@@ -192,12 +192,15 @@ class Order {
         ["cancelled", "delivered"].contains(status);
   }
 
-  bool get hasAssignedDriver {
-    if (driver != null) {
-      return true;
+  bool get hasAssignedDriver => driver != null || (driverId ?? 0) > 0;
+
+  bool hadDriverAt(OrderStatus event) {
+    // Assignment may arrive after the latest pending event was recorded.
+    if (status?.trim().toLowerCase() == 'pending' &&
+        !statuses.any((other) => (other.id ?? 0) > (event.id ?? 0))) {
+      return hasAssignedDriver;
     }
-    final normalizedDriverId = "${driverId ?? ""}".trim().toLowerCase();
-    return normalizedDriverId.isNotEmpty && normalizedDriverId != "null";
+    return (event.orderDriverId ?? 0) > 0;
   }
 
   double? get partnerFee => taxiOrder?.partnerFee;
@@ -331,6 +334,7 @@ class OrderStatus {
   String? reason;
   String? modelType;
   int? modelId;
+  int? orderDriverId;
   DateTime? createdAt;
   DateTime? updatedAt;
 
@@ -340,6 +344,7 @@ class OrderStatus {
     this.reason,
     this.modelType,
     this.modelId,
+    this.orderDriverId,
     this.createdAt,
     this.updatedAt,
   });
@@ -352,6 +357,7 @@ class OrderStatus {
         reason: parseString(json?["reason"], "reason"),
         modelType: parseString(json?["model_type"], "model_type"),
         modelId: parseInt(json?["model_id"], "model_id"),
+        orderDriverId: parseInt(json?["order_driver_id"], "order_driver_id"),
         createdAt: parseDateTime(json?["created_at"], "created_at"),
         updatedAt: parseDateTime(json?["updated_at"], "updated_at"),
       );
@@ -366,6 +372,7 @@ class OrderStatus {
         "reason": reason,
         "model_type": modelType,
         "model_id": modelId,
+        "order_driver_id": orderDriverId,
         "created_at": createdAt?.toIso8601String(),
         "updated_at": updatedAt?.toIso8601String(),
       };

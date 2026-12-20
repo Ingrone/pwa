@@ -19,6 +19,7 @@ import 'package:pwa/view_models/load.vm.dart';
 import 'package:pwa/models/address.model.dart';
 import 'package:pwa/requests/auth.request.dart';
 import 'package:pwa/services/chat.service.dart';
+import 'package:pwa/services/errands_chat.service.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/models/chat.model.dart';
 import 'package:pwa/models/coupon.model.dart';
@@ -34,8 +35,12 @@ import 'package:pwa/models/api_response.model.dart';
 import 'package:pwa/requests/settings.request.dart';
 
 class HomeViewModel extends GMapViewModel {
-  HomeViewModel() {
+  final ErrandsChatService _errandsChat;
+
+  HomeViewModel({ErrandsChatService? errandsChat})
+      : _errandsChat = errandsChat ?? ErrandsChatService() {
     loadBalanceNotifier.addListener(_onBalanceChanged);
+    errandsNoteController.addListener(_clearErrandsNoteError);
   }
 
   void _onBalanceChanged() {
@@ -90,6 +95,25 @@ class HomeViewModel extends GMapViewModel {
   double? _pendingBookingFareOverride;
   double _acceptedErrandsPickupFee = 0;
   double? _submittingBookingFare;
+  ({int orderId, String note})? _submittedErrandsNote;
+
+  String? get activeErrandsNote {
+    final order = ongoingOrder;
+    if (order == null ||
+        !const {'pending', 'preparing', 'ready', 'enroute'}
+            .contains(_normalizeOrderStatus(order.status))) {
+      return null;
+    }
+    final submitted = _submittedErrandsNote;
+    final fallback = submitted?.orderId == order.id ? submitted?.note : null;
+    if (fallback == null && ServiceOption.fromOrder(order) != ServiceOption.errands) {
+      return null;
+    }
+    final note = order.note?.trim();
+    return note != null && note.isNotEmpty ? note : fallback;
+  }
+
+  bool get submittingErrands => isErrandsBooking && _submittingBookingFare != null;
   ({int orderId, double amount})? _submittedBookingFare;
   double? _pendingOngoingOrderFareOverride;
   String? _activeOrderStreamCode;
@@ -109,11 +133,29 @@ class HomeViewModel extends GMapViewModel {
   gmaps.LatLng? _latestSyncedDriverLatLng;
   final TextEditingController promoCodeTEC = TextEditingController();
   final TextEditingController errandsNoteController = TextEditingController();
+  static const int errandsNoteMinLength = 5;
   static const int errandsNoteMaxLength = 191;
   static const int errandsNoteMaxLines = 3;
-  bool _isErrandsBooking = false;
+  ServiceOption _bookingService = ServiceOption.express;
+  ServiceOption get bookingService => _bookingService;
+  bool _invalidErrandsNote = false;
 
-  bool get isErrandsBooking => _isErrandsBooking;
+  bool get invalidErrandsNote => _invalidErrandsNote;
+
+  bool get _hasValidErrandsNote {
+    final note = errandsNoteController.text.trim();
+    return note.characters.length >= errandsNoteMinLength &&
+        note.runes.length <= errandsNoteMaxLength &&
+        isErrandsNoteWithinLineLimit(note);
+  }
+
+  void _clearErrandsNoteError() {
+    if (!_invalidErrandsNote || !_hasValidErrandsNote) return;
+    _invalidErrandsNote = false;
+    notifyListeners();
+  }
+
+  bool get isErrandsBooking => bookingService == ServiceOption.errands;
 
   static bool isErrandsNoteWithinLineLimit(String note) =>
       RegExp(r'\r\n|\r|\n').allMatches(note).length < errandsNoteMaxLines;
@@ -131,30 +173,46 @@ class HomeViewModel extends GMapViewModel {
       isErrandsBooking && _configuredLuggageFee == null;
 
   void selectErrandsBooking(bool selected, {bool deferPricing = false}) {
-    if (_isErrandsBooking == selected) return;
-    _isErrandsBooking = selected;
+    selectBookingService(
+      selected ? ServiceOption.errands : ServiceOption.express,
+      deferPricing: deferPricing,
+    );
+  }
+
+  void updateServiceForDropoff(Address? dropoff) {
+    selectBookingService(bookingService.forDropoff(dropoff), deferPricing: true);
+  }
+
+  void selectHistoryService(ServiceOption service, {String? rebookNote}) {
+    selectBookingService(service, deferPricing: true);
+    if (service != ServiceOption.errands) return;
+    _invalidErrandsNote = false;
+    errandsNoteController.text = rebookNote?.trim() ?? '';
+  }
+
+  void selectBookingService(ServiceOption service, {bool deferPricing = false}) {
+    if (!service.canBook || bookingService == service) return;
+    final wasErrands = isErrandsBooking;
+    _bookingService = service;
+    if (wasErrands == isErrandsBooking) return;
     _pendingBookingFareOverride = null;
     _pendingStatusFareVisualOverride = null;
-    if (!selected) errandsNoteController.clear();
+    if (!isErrandsBooking) {
+      _invalidErrandsNote = false;
+      errandsNoteController.clear();
+    }
     if (!deferPricing) calculateTotalAmount();
   }
 
   bool _validateErrandsNote() {
-    if (!isErrandsBooking) return true;
-    final note = errandsNoteController.text.trim();
-    if (note.isEmpty) {
-      showError("Please add instructions for your Errands booking.");
-      return false;
+    if (!isErrandsBooking || _hasValidErrandsNote) return true;
+    if (errandsNoteController.text.trim().isEmpty) {
+      errandsNoteController.clear();
     }
-    if (note.runes.length > errandsNoteMaxLength) {
-      showError("Use up to $errandsNoteMaxLength characters for your instructions.");
-      return false;
-    }
-    if (!isErrandsNoteWithinLineLimit(note)) {
-      showError("Use up to $errandsNoteMaxLines lines for your instructions.");
-      return false;
-    }
-    return true;
+    _invalidErrandsNote = true;
+    notifyListeners();
+    showError('Please enter a valid instruction.');
+    return false;
   }
 
   String get currentBookingTypeLabel {
@@ -987,7 +1045,10 @@ class HomeViewModel extends GMapViewModel {
     if (parsedDriverId == null || ongoingOrder == null) {
       return;
     }
-    ongoingOrder?.driverId = parsedDriverId;
+    if (ongoingOrder?.driverId != parsedDriverId) {
+      ongoingOrder?.driverId = parsedDriverId;
+      notifyListeners();
+    }
     if (ongoingOrder?.driver?.id == parsedDriverId) {
       return;
     }
@@ -1147,6 +1208,14 @@ class HomeViewModel extends GMapViewModel {
       canCancelWithAcceptedRequest ||
       canCancelAfterWaitWithoutDriverChat ||
       canRebookAfterWaitWithoutDriverChat;
+
+  String get bookingActionLabel {
+    if (isOngoingOrderStatusUncertain) return 'CANCEL';
+    final status = (ongoingOrder?.status ?? '').trim().toLowerCase();
+    if (ongoingOrder == null || status == 'cancelled') return 'BOOK';
+    if (status == 'enroute' || status == 'delivered') return 'REPORT';
+    return 'CANCEL';
+  }
 
   bool get shouldShowActiveCancelAction {
     if (ongoingOrder == null || isOngoingOrderStatusUncertain) {
@@ -2211,6 +2280,13 @@ class HomeViewModel extends GMapViewModel {
         _submittedBookingFare = null;
       }
       ongoingOrder = fetchedOngoingOrder;
+      if (_submittedErrandsNote case final submitted?) {
+        if (submitted.orderId != fetchedOngoingOrder.id) {
+          _submittedErrandsNote = null;
+        } else if (!disposed && errandsNoteController.text.trim() == submitted.note) {
+          errandsNoteController.clear();
+        }
+      }
       _pendingBookingFareOverride = null;
       _applyPendingDriverDistantFareToOngoingOrder();
       _reconcilePendingOngoingOrderFareOverride();
@@ -2253,6 +2329,7 @@ class HomeViewModel extends GMapViewModel {
       ongoingOrder?.status = _normalizeOrderStatus(ongoingOrder?.status);
       final nextOrderStatus = _normalizeOrderStatus(ongoingOrder?.status);
       final nextDriverId = ongoingOrder?.driverId ?? ongoingOrder?.driver?.id;
+      _sendAssignedErrandsNote(nextDriverId);
       _resetTerminalDialogKeyForActiveNonTerminalOrder();
       hasHydratedOngoingOrderMeta = isSameOngoingOrder &&
               previousHydratedOrderMeta &&
@@ -2673,6 +2750,10 @@ class HomeViewModel extends GMapViewModel {
               "address": dropoffAddress?.addressLine,
             },
           };
+    if (!isErrands) {
+      params["booking_service"] =
+          bookingService == ServiceOption.eatOut ? "eat_out" : "express";
+    }
     final submittedUserId = AuthService.currentUser?.id;
     final previousBookingId = ongoingOrder?.id;
     final submittedPromoGeneration = _promoGeneration;
@@ -2688,7 +2769,10 @@ class HomeViewModel extends GMapViewModel {
           AuthService.currentUser?.id == submittedUserId &&
           ongoingOrder?.id != null &&
           ongoingOrder?.id != previousBookingId;
-      if (recovered && isErrands) errandsNoteController.clear();
+      if (recovered && isErrands) {
+        _submittedErrandsNote = (orderId: ongoingOrder!.id!, note: errandsNote);
+        errandsNoteController.clear();
+      }
       return recovered;
     }
 
@@ -2706,7 +2790,9 @@ class HomeViewModel extends GMapViewModel {
         final body = apiResponse.body;
         final orderData = body is Map ? body["order"] : null;
         final orderId = orderData is Map ? parseInt(orderData["id"], "id") : null;
-        if (isErrands && !disposed) errandsNoteController.clear();
+        if (isErrands && orderId != null) {
+          _submittedErrandsNote = (orderId: orderId, note: errandsNote);
+        }
         if (!isErrands && orderId != null && resolvedBookingPayableFare > 0) {
           _submittedBookingFare = (
             orderId: orderId,
@@ -3146,6 +3232,7 @@ class HomeViewModel extends GMapViewModel {
       if (ongoingOrder != null && availableDriver?.driver != null) {
         ongoingOrder!.driver = availableDriver!.driver;
         ongoingOrder!.driverId = availableDriver!.driver!.id;
+        _sendAssignedErrandsNote(ongoingOrder!.driverId);
         _latestSyncedDriverLatLng = ongoingOrder!.driverLatLng;
         driverPositionRotation = 0;
         notifyListeners();
@@ -3244,6 +3331,7 @@ class HomeViewModel extends GMapViewModel {
     _pendingBookingFareOverride = null;
     _pendingOngoingOrderFareOverride = null;
     _submittedBookingFare = null;
+    _submittedErrandsNote = null;
     _driverLocationSyncOrderCode = null;
     _isSyncingDriverLocation = false;
     _latestSyncedDriverLatLng = null;
@@ -3441,6 +3529,9 @@ class HomeViewModel extends GMapViewModel {
               _latestFirestoreStatus = nextStatus;
             }
             _latestFirestoreDriverId = nextDriverId;
+            if (ongoingOrder?.code == orderCode) {
+              _sendAssignedErrandsNote(int.tryParse(nextDriverId));
+            }
             if (ongoingOrder != null &&
                 hasMeaningfulNextStatus &&
                 nextStatus != "cancelled" &&
@@ -4161,21 +4252,46 @@ class HomeViewModel extends GMapViewModel {
 
   String get providerDisplayPaymentMode => providerPaymentMode;
 
-  ChatEntity? _buildUserChatEntity() {
+  void _sendAssignedErrandsNote(int? driverId) {
+    final order = ongoingOrder;
+    final code = order?.code?.trim() ?? '';
+    final userId = AuthService.currentUser?.id;
+    final note = activeErrandsNote;
+    if (disposed || order == null || code.isEmpty || note == null ||
+        driverId == null || driverId <= 0 || driverId == userId ||
+        userId == null || (order.userId ?? order.user?.id) != userId) {
+      return;
+    }
+    final chat = _buildUserChatEntity(assignedDriverId: driverId);
+    if (chat == null || chat.mainUser?.id != '$userId') return;
+    unawaited(_errandsChat.sendOnce(
+      code: code,
+      driverId: driverId,
+      note: note,
+      chat: chat,
+      isCurrent: () => !disposed && AuthService.currentUser?.id == userId &&
+          ongoingOrder?.code?.trim() == code && activeErrandsNote == note,
+    ));
+  }
+
+  ChatEntity? _buildUserChatEntity({int? assignedDriverId}) {
     if (ongoingOrder == null) {
       return null;
     }
 
+    final user = ongoingOrder?.user ?? AuthService.currentUser;
+    final driver = ongoingOrder?.driver;
+    final driverId = assignedDriverId ?? driver?.id;
     final peers = {
-      '${ongoingOrder?.user?.id}': PeerUser(
-        id: '${ongoingOrder?.user?.id}',
-        name: '${ongoingOrder?.user?.name}',
-        image: ongoingOrder?.user?.photo ?? "",
+      '${user?.id}': PeerUser(
+        id: '${user?.id}',
+        name: user?.name ?? '',
+        image: user?.photo ?? '',
       ),
-      '${ongoingOrder?.driver?.id}': PeerUser(
-        id: "${ongoingOrder?.driver?.id}",
-        name: '${ongoingOrder?.driver?.name}',
-        image: ongoingOrder?.driver?.photo ?? "",
+      '$driverId': PeerUser(
+        id: '$driverId',
+        name: driver?.id == driverId ? driver?.name ?? '' : '',
+        image: driver?.id == driverId ? driver?.photo ?? '' : '',
       ),
     };
 
@@ -4194,7 +4310,7 @@ class HomeViewModel extends GMapViewModel {
           chatEntity,
         );
       },
-      mainUser: peers['${ongoingOrder?.user?.id}'],
+      mainUser: peers['${user?.id}'],
       peers: peers,
       path: 'orders/${ongoingOrder?.code}/customerDriver/chats',
       title: "Chat with driver",

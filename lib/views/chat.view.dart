@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:pwa/utils/functions.dart';
 import 'package:pinch_zoom/pinch_zoom.dart';
 import 'package:pwa/models/order.model.dart';
+import 'package:pwa/models/service_option.dart';
 import 'package:pwa/models/address.model.dart';
 import 'package:pwa/models/coordinates.model.dart';
 import 'package:dash_chat_2/dash_chat_2.dart';
@@ -1656,6 +1657,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   String _orderStatusDividerLabel(OrderStatus status) {
     return orderStatusLabel(
       status.name,
+      hasAssignedDriver: widget.order.hadDriverAt(status),
       reason: status.reason,
     );
   }
@@ -1778,47 +1780,6 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
               color: Color(0xFF030744),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeaderStatusChip() {
-    final label = widget.readOnly
-        ? "Preview"
-        : orderStatusLabel(
-            widget.order.status,
-            reason: widget.order.reason,
-          );
-    final color = widget.readOnly
-        ? const Color(0xFF030744)
-        : orderStatusTextColor(
-            widget.order.status,
-            reason: widget.order.reason,
-          );
-    final backgroundColor = widget.readOnly
-        ? const Color(0xFF030744).withValues(alpha: 0.08)
-        : orderStatusBackgroundColor(
-            widget.order.status,
-            reason: widget.order.reason,
-          );
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 4,
-      ),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          height: 1,
-          fontSize: 13,
-          fontWeight: FontWeight.w400,
-          color: color,
         ),
       ),
     );
@@ -2995,26 +2956,10 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                                   ),
                                 ),
                                 const SizedBox(width: 2),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      "${widget.order.id}",
-                                      style: const TextStyle(
-                                        height: 1,
-                                        fontSize: 25,
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(
-                                          0xFF030744,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    _buildHeaderStatusChip(),
-                                  ],
+                                Expanded(
+                                  child: ChatBookingTitle(order: widget.order),
                                 ),
-                                const Expanded(child: SizedBox.shrink()),
+                                const SizedBox(width: 8),
                                 SizedBox(
                                   width: 44,
                                   height: 44,
@@ -3065,6 +3010,45 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class ChatBookingTitle extends StatelessWidget {
+  const ChatBookingTitle({super.key, required this.order});
+
+  final Order order;
+
+  @override
+  Widget build(BuildContext context) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "${order.id ?? '---'}",
+            style: const TextStyle(
+              height: 1,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF030744),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            ServiceOption.fromOrder(order).label,
+            style: const TextStyle(
+              height: 1.05,
+              fontSize: 14,
+              fontWeight: FontWeight.normal,
+              color: Color(0xFF030744),
+            ),
+          ),
+        ],
       ),
     );
   }

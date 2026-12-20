@@ -20,7 +20,7 @@ class TransactionListItem extends StatelessWidget {
       type: activity?.$1 ?? (isCredit ? 'Credit' : 'Debit'),
       amount: transaction.amount ?? 0,
       isCredit: isCredit,
-      note: activity?.$2 ?? _loadNote(reason),
+      note: activity?.$2 ?? _loadNote(reason) ?? '—',
       createdAt: transaction.createdAt,
       status: _statusLabel(transaction.status),
       textColor: const Color(0xFF09244B),
@@ -49,19 +49,14 @@ class TransactionListItem extends StatelessWidget {
       _ => direction,
     };
     final orderId = transaction['order_id'];
-    final note = switch (entryType) {
-      'pending_correction' when orderId != null =>
-        transaction['payment_mode'] == 'load'
-            ? 'Booking $orderId · Still in Wallet'
-            : 'Booking $orderId',
-      'refunded' when orderId != null => 'Booking $orderId',
-      _ => activity?.$2 ?? originalNote,
-    };
+    final stillInWallet = pendingCorrection && transaction['payment_mode'] == 'load';
     return TransactionListItem._(
       type: type,
       amount: (transaction['amount'] as num?)?.toDouble() ?? 0,
       isCredit: isCredit,
-      note: note,
+      bookingReference: orderId == null
+          ? null
+          : 'Booking $orderId${stillInWallet ? " · Still in Wallet" : ""}',
       createdAt: transactionDate?.toLocal(),
       status: _statusLabel(
         transaction['status'] as String? ??
@@ -76,7 +71,8 @@ class TransactionListItem extends StatelessWidget {
     required this.type,
     required this.amount,
     required this.isCredit,
-    required this.note,
+    this.note,
+    this.bookingReference,
     required this.createdAt,
     required this.textColor,
     this.status,
@@ -86,6 +82,7 @@ class TransactionListItem extends StatelessWidget {
   final double amount;
   final bool isCredit;
   final String? note;
+  final String? bookingReference;
   final DateTime? createdAt;
   final Color textColor;
   final String? status;
@@ -133,6 +130,7 @@ class TransactionListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final textStyle = TextStyle(height: 1, fontSize: 14, color: textColor);
     final date = createdAt;
+    final detail = bookingReference ?? _note(note);
     final transactionStatus = status;
     final sign = isCredit ? '+' : '-';
     final wholeAmount = amount.abs().toStringAsFixed(0);
@@ -167,18 +165,21 @@ class TransactionListItem extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(child: Text(_note(note) ?? '—', style: textStyle)),
-              if (date != null) ...[
-                const SizedBox(width: 16),
-                Text(DateFormat('MM/dd/yyyy - h:mm a').format(date),
-                    style: textStyle),
+          if (detail != null || date != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (detail != null)
+                  Expanded(child: Text(detail, style: textStyle)),
+                if (detail != null && date != null) const SizedBox(width: 16),
+                if (date != null)
+                  Text(DateFormat('MM/dd/yyyy - h:mm a').format(date),
+                      style: textStyle),
               ],
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );

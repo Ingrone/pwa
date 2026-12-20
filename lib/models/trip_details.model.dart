@@ -9,6 +9,7 @@ TripDetails tripDetailsFromJson(String str) =>
 String tripDetailsToJson(TripDetails data) => json.encode(data.toJson());
 
 class TripDetails {
+  String? bookingService;
   double? kmDistance;
   double? pickupDropoffSubtotal;
   double? pickupExceedKm;
@@ -26,6 +27,7 @@ class TripDetails {
   int? cancelInitiatorId;
 
   TripDetails({
+    this.bookingService,
     this.kmDistance,
     this.pickupDropoffSubtotal,
     this.pickupExceedKm,
@@ -48,6 +50,7 @@ class TripDetails {
       if (showParseText) {
       }
       return TripDetails(
+        bookingService: json["booking_service"]?.toString(),
         kmDistance: parseDouble(json["km_distance"], "km_distance"),
         pickupDropoffSubtotal: parseDouble(
             json["pickup_dropoff_subtotal"], "pickup_dropoff_subtotal"),
@@ -80,6 +83,7 @@ class TripDetails {
   }
 
   Map<String, dynamic> toJson() => {
+        if (bookingService != null) "booking_service": bookingService,
         "km_distance": kmDistance,
         "pickup_dropoff_subtotal": pickupDropoffSubtotal,
         "pickup_exceed_km": pickupExceedKm,

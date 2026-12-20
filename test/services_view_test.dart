@@ -230,7 +230,7 @@ void main() {
       expect(spans[1].style?.fontWeight, FontWeight.w400);
     }
     expect(find.textContaining('up to 4 passengers'), findsOneWidget);
-    expect(find.textContaining('everyday errands'), findsOneWidget);
+    expect(find.textContaining('everyday errand'), findsOneWidget);
     expect(
       find.text('Our partners are getting ready to bring you exciting new '
           'experiences. Stay tuned!'),
@@ -290,7 +290,7 @@ void main() {
     );
     const services = [
       ('Express', 'Exclusive Ride'),
-      ('Errands', 'Pick & Drop'),
+      ('Errand', 'Pick & Drop'),
       ('Eat Out', 'Ride & Dine'),
       ('Explore', 'Stay Tuned'),
     ];
@@ -358,7 +358,7 @@ void main() {
     expect(tester.widget<Semantics>(tiles[1]).properties.enabled, isTrue);
     expect(tester.widget<Text>(find.text('Express')).style?.color,
         const Color(0xFF007BFF));
-    expect(tester.widget<Text>(find.text('Errands')).style?.color,
+    expect(tester.widget<Text>(find.text('Errand')).style?.color,
         const Color(0xFF030744));
 
     expect(tester.widget<Semantics>(tiles[2]).properties.enabled, isTrue);
@@ -408,7 +408,7 @@ void main() {
 
     await tester.tap(find.text('Open services from map'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Errands'));
+    await tester.tap(find.text('Errand'));
     await tester.pumpAndSettle();
 
     expect(selection?.service, ServiceOption.errands);

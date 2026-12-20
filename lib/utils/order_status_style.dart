@@ -4,13 +4,14 @@ const Color orderStatusActiveColor = Color(0xFF007BFF);
 
 String orderStatusLabel(
   String? status, {
+  required bool hasAssignedDriver,
   String? reason,
 }) {
   final normalizedStatus = (status ?? '').trim().toLowerCase();
   final normalizedReason = (reason ?? '').trim().toLowerCase();
 
   if (normalizedStatus == 'pending') {
-    return 'Searching';
+    return hasAssignedDriver ? 'Waiting' : 'Searching';
   } else if (normalizedStatus == 'preparing') {
     return 'Waiting';
   } else if (normalizedStatus == 'ready') {
@@ -91,4 +92,15 @@ Color orderStatusChipBackgroundColor(
     return Colors.green.shade100;
   }
   return Colors.blue.shade100;
+}
+
+Icon bookingDetailsStatusIcon(String? status) {
+  final icon = switch (status?.trim().toLowerCase()) {
+    'pending' || 'waiting' => Icons.pending,
+    'delivered' || 'completed' || 'successful' => Icons.check_circle,
+    'cancelled' => Icons.cancel,
+    'failed' => Icons.error,
+    _ => Icons.outbound,
+  };
+  return Icon(icon, color: orderStatusTextColor(status));
 }

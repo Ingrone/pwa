@@ -66,16 +66,16 @@ class _PartnerMarkupRequest extends LoadRequest {
 }
 
 void main() {
-  test('legacy payment labels use Buy Load in both transaction lists', () {
+  test('legacy payment labels use Buy Load only in load history', () {
     for (final reason in ['Top-up', 'TOP_UP', 'Wallet Top up', 'topup']) {
       expect(
           TransactionListItem(transaction: LoadTransaction(reason: reason))
               .note,
           'Buy Load');
-      expect(TransactionListItem.markup({'note': reason}).note, 'Buy Load');
+      expect(TransactionListItem.markup({'note': reason}).note, isNull);
     }
     expect(TransactionListItem.markup(const {'note': 'Top-up via GCash'}).note,
-        'Buy Load via GCash');
+        isNull);
     expect(formatBookingNotification('Top Up: ₱100'), 'Buy Load: ₱100');
     expect(
         formatBookingNotification('Please top up your wallet or select Cash.'),
@@ -95,6 +95,32 @@ void main() {
                 transaction: LoadTransaction(reason: 'New Booking #123'))
             .note,
         'Booking 123');
+  });
+
+  testWidgets('markup hides notes and keeps structured booking references',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            TransactionListItem.markup(const {
+              'note': 'Private adjustment',
+              'amount': 10,
+            }),
+            TransactionListItem.markup(const {
+              'note': 'Booking #9999',
+              'order_id': 7002,
+              'amount': 20,
+            }),
+          ],
+        ),
+      ),
+    ));
+
+    expect(find.textContaining('Private adjustment'), findsNothing);
+    expect(find.textContaining('9999'), findsNothing);
+    expect(find.text('—'), findsNothing);
+    expect(find.text('Booking 7002'), findsOneWidget);
   });
 
   testWidgets('markup displays the transaction date and supports older entries',

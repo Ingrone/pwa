@@ -1,7 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
 
 import 'package:get/get.dart';
-import 'package:intl/intl.dart';
 import 'package:pwa/utils/data.dart';
 import 'package:stacked/stacked.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +17,7 @@ import 'package:pwa/models/peer_user.model.dart';
 import 'package:pwa/utils/map_controller.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/widgets/button.widget.dart';
+import 'package:pwa/widgets/booking_summary_card.dart';
 import 'package:pwa/services/alert.service.dart';
 import 'package:pwa/models/chat_entity.model.dart';
 import 'package:pwa/view_models/details.vm.dart';
@@ -25,7 +25,6 @@ import 'package:pwa/view_models/home.vm.dart';
 import 'package:pwa/models/coordinates.model.dart';
 import 'package:pwa/widgets/gmap.widget.dart';
 import 'package:pwa/widgets/network_image.widget.dart';
-import 'package:pwa/utils/order_status_style.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 class DetailsView extends StatefulWidget {
@@ -137,74 +136,6 @@ class _DetailsViewState extends State<DetailsView> {
     }
 
     await _openReadOnlyChat();
-  }
-
-  Widget _buildHeaderStatusChip() {
-    final color = orderStatusTextColor(
-      widget.order.status,
-      reason: widget.order.reason,
-    );
-    final backgroundColor = orderStatusBackgroundColor(
-      widget.order.status,
-      reason: widget.order.reason,
-    );
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 4,
-      ),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        orderStatusLabel(
-          widget.order.status,
-          reason: widget.order.reason,
-        ),
-        style: TextStyle(
-          height: 1,
-          fontSize: 13,
-          fontWeight: FontWeight.w400,
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  IconData get _bookingTypeStatusIcon {
-    final normalizedStatus = (widget.order.status ?? "").trim().toLowerCase();
-    if (normalizedStatus == "cancelled" || normalizedStatus == "failed") {
-      return Icons.error;
-    }
-    if (normalizedStatus == "delivered" ||
-        normalizedStatus == "completed" ||
-        normalizedStatus == "successful") {
-      return Icons.check_circle;
-    }
-    return Icons.outbound;
-  }
-
-  Color get _bookingTypeStatusIconColor {
-    final normalizedStatus = (widget.order.status ?? "").trim().toLowerCase();
-    if (normalizedStatus == "cancelled" || normalizedStatus == "failed") {
-      return Colors.red;
-    }
-    if (normalizedStatus == "delivered" ||
-        normalizedStatus == "completed" ||
-        normalizedStatus == "successful") {
-      return const Color(0xFF2E9E47);
-    }
-    return const Color(0xFF007BFF);
-  }
-
-  String _orderDateLabel() {
-    final createdAt = widget.order.createdAt;
-    if (createdAt == null) {
-      return "Date unavailable";
-    }
-    return "${DateFormat("MMM d, y").format(createdAt)} • ${DateFormat("h:mm a").format(createdAt)}";
   }
 
   bool get _hasOrderMapCoordinates {
@@ -323,6 +254,7 @@ class _DetailsViewState extends State<DetailsView> {
   Future<void> _returnHistoryRoute({
     required Address pickup,
     required Address dropoff,
+    String? rebookNote,
   }) async {
     widget.onUseHistoryRoute?.call();
     final navigator = Navigator.of(context);
@@ -331,6 +263,8 @@ class _DetailsViewState extends State<DetailsView> {
       <String, dynamic>{
         "pickup": pickup,
         "dropoff": dropoff,
+        "service": ServiceOption.fromOrder(widget.order),
+        if (rebookNote != null) "rebookNote": rebookNote,
       },
     );
   }
@@ -341,6 +275,7 @@ class _DetailsViewState extends State<DetailsView> {
       return;
     }
     await _returnHistoryRoute(
+      rebookNote: widget.order.note,
       pickup: _historyRouteAddress(
         addressLine: widget.order.taxiOrder?.pickupAddress,
         latitude: widget.order.taxiOrder?.pickupLatitude,
@@ -440,11 +375,6 @@ class _DetailsViewState extends State<DetailsView> {
         final visibleTotalFare = widget.hvm.resolvedVisibleOrderFareForDisplay(
           widget.order,
         );
-        final sourceLabel = widget.order.bookingSourceLabel;
-        final paymentLabel = widget.order.paymentLabel;
-        final paymentDisplayLabel = widget.order.isProviderBooking
-            ? "${widget.order.appearsToBeProviderStaffFare ? "Staff" : "Guest"} | $paymentLabel"
-            : paymentLabel;
         return Scaffold(
           backgroundColor: Colors.white,
           body: SafeArea(
@@ -483,25 +413,32 @@ class _DetailsViewState extends State<DetailsView> {
                           ),
                         ),
                         const SizedBox(width: 2),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Text(
-                              "${widget.order.id}",
-                              style: const TextStyle(
-                                height: 1,
-                                fontSize: 25,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF030744),
-                              ),
+                        Expanded(
+                          child: FittedBox(
+                            alignment: Alignment.centerLeft,
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Text(
+                                  "${widget.order.id}",
+                                  style: const TextStyle(
+                                    height: 1,
+                                    fontSize: 25,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF030744),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                BookingStatusChip(widget.order),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            _buildHeaderStatusChip(),
-                          ],
+                          ),
                         ),
-                        const Expanded(child: SizedBox.shrink()),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
+                        const BookingSupportButton(),
+                        const SizedBox(width: 20),
                       ],
                     ),
                     const SizedBox(
@@ -676,242 +613,12 @@ class _DetailsViewState extends State<DetailsView> {
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
                       ),
-                      child: Container(
-                        width: double.infinity.clamp(0, 800),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: const BorderRadius.all(
-                            Radius.circular(
-                              12,
-                            ),
-                          ),
-                          border: Border.all(
-                            width: 1,
-                            color:
-                                const Color(0xFF030744).withValues(alpha: 0.15),
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            const SizedBox(height: 16),
-                            Text(
-                              _orderDateLabel(),
-                              style: const TextStyle(
-                                height: 1.05,
-                                fontSize: 14,
-                                color: Color(0xFF030744),
-                              ),
-                            ),
-                            if (_hasOrderMapCoordinates) ...[
-                              const SizedBox(height: 16),
-                              _buildOrderMap(),
-                            ],
-                            const SizedBox(height: 16),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Divider(
-                                height: 1,
-                                thickness: 1,
-                                color: const Color(0xFF030744)
-                                    .withValues(alpha: 0.15),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                const SizedBox(width: 14),
-                                Icon(
-                                  _bookingTypeStatusIcon,
-                                  color: _bookingTypeStatusIconColor,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    "${ServiceOption.fromOrder(widget.order).label} Booking",
-                                    style: const TextStyle(
-                                      height: 1,
-                                      fontSize: 14,
-                                      color: Color(0xFF030744),
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  sourceLabel,
-                                  style: const TextStyle(
-                                    height: 1,
-                                    fontSize: 14,
-                                    color: Color(0xFF030744),
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Divider(
-                                height: 1,
-                                thickness: 1,
-                                color: const Color(0xFF030744)
-                                    .withValues(alpha: 0.15),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                const SizedBox(width: 14),
-                                const Icon(
-                                  Icons.trip_origin,
-                                  color: Color(0xFF007BFF),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    capitalizeWords(
-                                      widget.order.taxiOrder?.pickupAddress,
-                                      alt: "Pickup Address",
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF030744),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                const SizedBox(width: 14),
-                                const Icon(
-                                  Icons.trip_origin,
-                                  color: Colors.red,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    capitalizeWords(
-                                      widget.order.taxiOrder?.dropoffAddress,
-                                      alt: "Dropoff Address",
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF030744),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            _buildHistoryRouteActions(),
-                            const SizedBox(height: 14),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Divider(
-                                height: 1,
-                                thickness: 1,
-                                color: const Color(0xFF030744)
-                                    .withValues(alpha: 0.15),
-                              ),
-                            ),
-                            const SizedBox(
-                              height: 12,
-                            ),
-                            AuthService.inReviewMode()
-                                ? const SizedBox.shrink()
-                                : Row(
-                                    children: [
-                                      const SizedBox(width: 14),
-                                      Padding(
-                                        padding: const EdgeInsets.all(1),
-                                        child: Container(
-                                          width: 21,
-                                          height: 21,
-                                          decoration: BoxDecoration(
-                                            border: Border.all(
-                                              color: Colors.green,
-                                              width: 2,
-                                            ),
-                                            borderRadius:
-                                                const BorderRadius.all(
-                                              Radius.circular(1000),
-                                            ),
-                                          ),
-                                          child: const Center(
-                                            child: Text(
-                                              "₱",
-                                              style: TextStyle(
-                                                height: 1,
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.green,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      const Text(
-                                        "Total Fare",
-                                        style: TextStyle(
-                                          color: Color(0xFF030744),
-                                        ),
-                                      ),
-                                      const Expanded(child: SizedBox.shrink()),
-                                      Text(
-                                        "₱${visibleTotalFare.toStringAsFixed(0)}",
-                                        style: const TextStyle(
-                                          color: Color(0xFF030744),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                    ],
-                                  ),
-                            AuthService.inReviewMode()
-                                ? const SizedBox.shrink()
-                                : const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                const SizedBox(width: 14),
-                                Icon(
-                                  AuthService.inReviewMode()
-                                      ? Icons.location_on
-                                      : Icons.credit_score_outlined,
-                                  color: Colors.green,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  AuthService.inReviewMode()
-                                      ? "Distance"
-                                      : "Payment Method",
-                                  style: const TextStyle(
-                                    color: Color(0xFF030744),
-                                  ),
-                                ),
-                                const Expanded(child: SizedBox.shrink()),
-                                Text(
-                                  AuthService.inReviewMode()
-                                      ? "${widget.order.taxiOrder?.tripDetails?.kmDistance?.toStringAsFixed(0)} km"
-                                      : paymentDisplayLabel,
-                                  style: const TextStyle(
-                                    color: Color(0xFF030744),
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-                        ),
+                      child: BookingSummaryCard(
+                        order: widget.order,
+                        fareText: visibleTotalFare.toStringAsFixed(0),
+                        reviewMode: AuthService.inReviewMode(),
+                        map: _hasOrderMapCoordinates ? _buildOrderMap() : null,
+                        routeActions: _buildHistoryRouteActions(),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -942,6 +649,30 @@ class _DetailsViewState extends State<DetailsView> {
           ),
         );
       },
+    );
+  }
+}
+
+class BookingSupportButton extends StatelessWidget {
+  const BookingSupportButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Assistance',
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: WidgetButton(
+          onTap: () => showFacebookSupportDialog(context),
+          mainColor: const Color(0xFF007BFF),
+          borderRadius: 8,
+          useDefaultHoverColor: false,
+          child: const Center(
+            child: Icon(Icons.headset_mic_outlined, color: Colors.white),
+          ),
+        ),
+      ),
     );
   }
 }

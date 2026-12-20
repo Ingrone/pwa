@@ -84,33 +84,22 @@ class _RotatingExampleState extends State<_RotatingExample> {
   @override
   Widget build(BuildContext context) {
     final example = _examples[_index];
-    return Stack(
-      alignment: AlignmentDirectional.topStart,
-      children: [
-        // Reserve the wrapped lines once so the field stays still while typing.
-        const _ExampleSpace(),
-        Text(example.substring(0, _visible), semanticsLabel: example),
-      ],
-    );
-  }
-}
-
-class _ExampleSpace extends StatelessWidget {
-  const _ExampleSpace();
-
-  @override
-  Widget build(BuildContext context) {
-    final style = DefaultTextStyle.of(context).style;
-    return Opacity(
-      opacity: 0,
-      child: Stack(
-        children: [
-          for (final example in _RotatingExampleState._examples)
-            RichText(
-              text: TextSpan(text: example, style: style),
-              textScaler: MediaQuery.textScalerOf(context),
-            ),
-        ],
+    // Keep short prefixes at the left edge. Only follow the newest
+    // character once the example is wider than the field.
+    return Align(
+      alignment: Alignment.centerLeft,
+      heightFactor: 1,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        reverse: true,
+        physics: const NeverScrollableScrollPhysics(),
+        child: Text(
+          example.substring(0, _visible),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          softWrap: false,
+          semanticsLabel: example,
+        ),
       ),
     );
   }

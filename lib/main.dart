@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:pwa/services/client_updates.dart';
 import 'package:pwa/utils/data.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -27,6 +29,7 @@ void main() async {
   try {
     await PushService.initialize();
   } catch (_) {}
+  if (kReleaseMode && !kIsWeb) ClientUpdates.instance.start();
   runApp(const MyApp());
 }
 

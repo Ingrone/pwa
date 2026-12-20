@@ -21,6 +21,20 @@ void main() {
     addTearDown(vm.dispose);
   });
 
+  test('Report is shown only for enroute and delivered bookings', () {
+    for (final status in ['pending', 'preparing', 'ready']) {
+      vm.ongoingOrder!.status = status;
+      expect(vm.bookingActionLabel, 'CANCEL');
+    }
+    for (final status in ['enroute', 'delivered']) {
+      vm.ongoingOrder!.status = status;
+      expect(vm.bookingActionLabel, 'REPORT');
+      expect(vm.shouldShowActiveCancelAction, isFalse);
+    }
+    vm.ongoingOrder = null;
+    expect(vm.bookingActionLabel, 'BOOK');
+  });
+
   test('going to pickup routes Cancel to support after a driver chat', () {
     vm.dvrMessage = 'Going to pickup';
 

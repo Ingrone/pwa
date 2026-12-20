@@ -7,6 +7,7 @@ import 'package:pwa/constants/strings.dart';
 import 'package:pwa/models/api_response.model.dart';
 import 'package:pwa/models/coupon.model.dart';
 import 'package:pwa/models/order.model.dart';
+import 'package:pwa/models/service_option.dart';
 import 'package:pwa/models/taxi_order.model.dart';
 import 'package:pwa/models/user.model.dart';
 import 'package:pwa/models/vehicle_type.model.dart';
@@ -48,6 +49,7 @@ class _BookingSubmissionRequest extends TaxiRequest {
   final double expectedTotal;
   final booking = Completer<ApiResponse>();
   Order? currentOrder;
+  Completer<Order?>? delayedOrder;
   Map<String, dynamic>? submittedParams;
 
   @override
@@ -60,7 +62,7 @@ class _BookingSubmissionRequest extends TaxiRequest {
   }
 
   @override
-  Future<Order?> ongoingOrderRequest() async => currentOrder;
+  Future<Order?> ongoingOrderRequest() async => delayedOrder?.future ?? currentOrder;
 }
 
 class _BookingFareHomeViewModel extends HomeViewModel {
@@ -81,6 +83,28 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   setUp(() => bookingId = 0);
+
+  test('restored ongoing errands show the note until the trip ends', () async {
+    final vm = _BookingFareHomeViewModel()
+      ..taxiRequest = _CurrentOrderRequest(200, {
+        'order': {
+          'id': 123,
+          'code': 'SYNTHETIC',
+          'status': 'ongoing',
+          'driver_id': 42,
+          'note': '  Gate 1  ',
+          'taxi_order': {'luggage_fee': '30.00'},
+        },
+      });
+    addTearDown(vm.dispose);
+    await vm.getOngoingOrder();
+    expect(vm.ongoingOrder?.status, 'enroute');
+    expect(vm.activeErrandsNote, 'Gate 1');
+    vm.ongoingOrder!.status = 'delivered';
+    expect(vm.activeErrandsNote, isNull);
+    vm.ongoingOrder = Order(id: 124, status: 'pending', note: 'Other note');
+    expect(vm.activeErrandsNote, isNull);
+  });
 
   for (final partner in [false, true]) {
     test('Errands sends its note and base fare for partner=$partner', () async {
@@ -110,12 +134,27 @@ void main() {
       await vm.placeNewOrder(manageLoading: false);
       expect(request.submittedParams, isNull);
 
+      expect(vm.invalidErrandsNote, isTrue);
+      expect(vm.errandsNoteController.text, isEmpty);
+
+      vm.errandsNoteController.text = '  Pick  ';
+      await vm.processNewOrder();
+      expect(vm.invalidErrandsNote, isTrue);
+      expect(vm.errandsNoteController.text, '  Pick  ');
+      await vm.placeNewOrder(manageLoading: false);
+      expect(request.submittedParams, isNull);
+
+      vm.errandsNoteController.text = '  Dalaw  ';
+      expect(vm.invalidErrandsNote, isFalse);
       vm.errandsNoteController.text = 'First\nSecond\nThird\nFourth';
       await vm.placeNewOrder(manageLoading: false);
       expect(request.submittedParams, isNull);
 
       vm.errandsNoteController.text = '  Pick up the parcel.\nAsk for Ana.  ';
+      expect(vm.invalidErrandsNote, isFalse);
       final submission = vm.placeNewOrder(manageLoading: false);
+      expect(vm.submittingErrands, isTrue);
+      request.delayedOrder = Completer<Order?>();
       expect(request.submittedParams, containsPair('has_luggage', true));
       expect(request.submittedParams, containsPair('quantity', 1));
       expect(request.submittedParams,
@@ -138,9 +177,29 @@ void main() {
           'order': {'id': 123}
         },
       ));
+      await Future<void>.delayed(Duration.zero);
+      const submittedNote = 'Pick up the parcel.\nAsk for Ana.';
+      expect(vm.errandsNoteController.text.trim(), submittedNote);
+      request.delayedOrder!.complete(request.currentOrder);
       await submission;
+      request.delayedOrder = null;
+      expect(vm.submittingErrands, isFalse);
+      expect(vm.activeErrandsNote, submittedNote);
       expect(vm.displayedPendingDriverOngoingOrderFare, 128);
       expect(vm.errandsNoteController.text, isEmpty);
+      request.currentOrder!
+        ..driverId = 42
+        ..note = 'Server instructions';
+      await vm.getOngoingOrder();
+      expect(vm.activeErrandsNote, 'Server instructions');
+      for (final status in ['preparing', 'ready', 'enroute', 'ongoing']) {
+        request.currentOrder!.status = status;
+        await vm.getOngoingOrder();
+        expect(vm.activeErrandsNote, 'Server instructions', reason: status);
+      }
+      request.currentOrder = Order(id: 456, status: 'pending');
+      await vm.getOngoingOrder();
+      expect(vm.activeErrandsNote, isNull);
       vm.selectErrandsBooking(false);
       expect(vm.displayedPreBookingFare, baseFare);
     });
@@ -356,7 +415,11 @@ void main() {
         ..taxiRequest = request;
       addTearDown(vm.dispose);
 
+      if (isPartner) vm.selectBookingService(ServiceOption.eatOut);
       final submission = vm.placeNewOrder(manageLoading: false);
+      expect(request.submittedParams,
+          containsPair('booking_service', isPartner ? 'eat_out' : 'express'));
+      expect(request.submittedParams, containsPair('has_luggage', false));
       vm.totalAmountNotifier.value = 120;
       expect(vm.displayedPreBookingFare, 150);
 

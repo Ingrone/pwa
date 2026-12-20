@@ -15,9 +15,11 @@ void main() {
       home: Scaffold(
         body: TextField(
           controller: controller,
+          minLines: 1,
           maxLines: 3,
           focusNode: focus,
           decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.trip_origin),
             hint: ErrandsHint(focusNode: focus, controller: controller),
           ),
         ),
@@ -25,14 +27,15 @@ void main() {
     ));
     final field = find.byType(TextField);
     final height = tester.getSize(field).height;
-    expect(find.text('P'), findsOneWidget);
+    final left = tester.getTopLeft(find.byType(EditableText)).dx;
+    expect(tester.getTopLeft(find.text('P')).dx, closeTo(left, 0.5));
     await tester.pump(const Duration(milliseconds: 225));
-    expect(find.text('Paki'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Paki')).dx, closeTo(left, 0.5));
     await tester.pump(const Duration(milliseconds: 4774));
     expect(find.text('Pakidala po ng electric fan ko ang init dito'),
         findsOneWidget);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(find.text('P'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('P')).dx, closeTo(left, 0.5));
     for (final example in [
       'Pakihatid ng mga damit wala na po masuot',
       'Pakihatid po ng mga tupperware kay mama',
@@ -40,7 +43,9 @@ void main() {
       'Pakidala ng mga planggana maglalaba na ako',
     ]) {
       await tester.pump(const Duration(seconds: 4));
-      expect(find.text(example), findsOneWidget);
+      final hint = tester.widget<Text>(find.text(example));
+      expect(hint.maxLines, 1);
+      expect(hint.softWrap, isFalse);
       expect(tester.getSize(field).height, height);
       await tester.pump(const Duration(seconds: 1));
     }
@@ -60,7 +65,7 @@ void main() {
     expect(find.textContaining('Paki'), findsNothing);
     controller.clear();
     await tester.pump();
-    expect(find.text('P'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('P')).dx, closeTo(left, 0.5));
     await tester.pump(const Duration(milliseconds: 75));
     expect(find.text('Pa'), findsOneWidget);
     await tester.tap(field);

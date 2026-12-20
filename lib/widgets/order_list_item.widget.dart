@@ -63,12 +63,15 @@ class _OrderListItemState extends State<OrderListItem> {
   Future<void> _returnHistoryRoute({
     required Address pickup,
     required Address dropoff,
+    String? rebookNote,
   }) async {
     widget.onUseHistoryRoute?.call();
     Get.back(
       result: <String, dynamic>{
         "pickup": pickup,
         "dropoff": dropoff,
+        "service": ServiceOption.fromOrder(widget.order),
+        if (rebookNote != null) "rebookNote": rebookNote,
       },
     );
   }
@@ -97,6 +100,7 @@ class _OrderListItemState extends State<OrderListItem> {
       return;
     }
     await _returnHistoryRoute(
+      rebookNote: widget.order.note,
       pickup: _historyRouteAddress(
         addressLine: widget.order.taxiOrder?.pickupAddress,
         latitude: widget.order.taxiOrder?.pickupLatitude,
@@ -156,11 +160,39 @@ class _OrderListItemState extends State<OrderListItem> {
     );
   }
 
+  Widget _historyPill(
+    String label, {
+    required Color background,
+    required Color foreground,
+  }) {
+    const fontSize = 13.0;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: SizedBox(
+        height: MediaQuery.textScalerOf(context).scale(fontSize),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            style: TextStyle(
+              height: 1,
+              fontSize: fontSize,
+              fontWeight: FontWeight.w400,
+              color: foreground,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isReviewMode = AuthService.inReviewMode();
-    final sourceLabel =
-        widget.order.taxiOrder?.isWalkIn == true ? "Via Spot" : "Via App";
     final paymentMethodLabel = widget.order.paymentLabel;
     final createdAt = widget.order.createdAt;
     final createdAtLabel = createdAt == null
@@ -201,56 +233,24 @@ class _OrderListItemState extends State<OrderListItem> {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 4,
-                            horizontal: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color:
-                                const Color(0xFF030744).withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            "${widget.order.id} | ${ServiceOption.fromOrder(widget.order).label}",
-                            style: const TextStyle(
-                              height: 1,
-                              fontSize: 12,
-                              fontWeight: FontWeight.normal,
-                              color: Color(0xFF030744),
-                            ),
-                          ),
+                        _historyPill(
+                          "${widget.order.id ?? '---'}",
+                          background: const Color(0xFF030744).withValues(alpha: 0.08),
+                          foreground: const Color(0xFF030744),
                         ),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: orderStatusChipBackgroundColor(
-                              widget.order.status,
-                              reason: widget.order.reason,
-                            ),
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(4),
-                            ),
+                        _historyPill(
+                          orderStatusLabel(
+                            widget.order.status,
+                            hasAssignedDriver: widget.order.hasAssignedDriver,
+                            reason: widget.order.reason,
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 4,
-                              horizontal: 8,
-                            ),
-                            child: Text(
-                              orderStatusLabel(
-                                widget.order.status,
-                                reason: widget.order.reason,
-                              ),
-                              style: TextStyle(
-                                height: 1,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w400,
-                                color: orderStatusTextColor(
-                                  widget.order.status,
-                                  reason: widget.order.reason,
-                                ),
-                              ),
-                            ),
+                          background: orderStatusChipBackgroundColor(
+                            widget.order.status,
+                            reason: widget.order.reason,
+                          ),
+                          foreground: orderStatusTextColor(
+                            widget.order.status,
+                            reason: widget.order.reason,
                           ),
                         ),
                       ],
@@ -359,12 +359,10 @@ class _OrderListItemState extends State<OrderListItem> {
                           alignment: Alignment.centerLeft,
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            sourceLabel,
-                            style: TextStyle(
+                            ServiceOption.fromOrder(widget.order).label,
+                            style: const TextStyle(
                               height: 1.05,
-                              color: widget.order.driver == null
-                                  ? Colors.red
-                                  : Colors.green,
+                              color: Color(0xFF030744),
                             ),
                           ),
                         ),
@@ -396,11 +394,9 @@ class _OrderListItemState extends State<OrderListItem> {
                             isReviewMode
                                 ? "${widget.order.taxiOrder?.tripDetails?.kmDistance?.toStringAsFixed(0)} km"
                                 : trailingLabel,
-                            style: TextStyle(
+                            style: const TextStyle(
                               height: 1.05,
-                              color: widget.order.driver == null
-                                  ? Colors.red
-                                  : Colors.green,
+                              color: Color(0xFF030744),
                             ),
                           ),
                         ),

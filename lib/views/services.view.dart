@@ -214,8 +214,7 @@ class _ServicesHelpContent extends StatelessWidget {
       ),
       (
         ServiceOption.errands,
-        'Send parcels, pick up items, and get your everyday errands done '
-            'conveniently.',
+        'Send a parcel, pick up an item, or run an everyday errand.',
       ),
       (
         ServiceOption.eatOut,

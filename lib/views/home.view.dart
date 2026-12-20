@@ -1,8 +1,11 @@
 // ignore_for_file: depend_on_referenced_packages
 
+import 'package:pwa/widgets/booking_driver_identity.dart';
+import 'package:pwa/widgets/booking_summary_card.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'dart:async';
 import 'package:get/get.dart';
+import 'package:pwa/services/client_updates.dart';
 import 'package:intl/intl.dart';
 import 'package:pwa/utils/data.dart';
 import 'package:stacked/stacked.dart';
@@ -12,6 +15,7 @@ import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:pwa/views/map.view.dart';
 import 'package:pwa/views/load.view.dart';
 import 'package:pwa/utils/functions.dart';
+import 'package:pwa/utils/order_status_style.dart';
 import 'package:pwa/constants/colors.dart';
 import 'package:pwa/constants/images.dart';
 import 'package:pwa/constants/lotties.dart';
@@ -31,6 +35,7 @@ import 'package:pwa/models/banner.dart' as promo;
 import 'package:pwa/widgets/button.widget.dart';
 import 'package:pwa/widgets/text_field.widget.dart';
 import 'package:pwa/widgets/errands_hint.widget.dart';
+import 'package:pwa/widgets/errands_note_preview.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/services/push.service.dart';
 import 'package:pwa/view_models/splash.vm.dart';
@@ -56,6 +61,7 @@ class HomeView extends StatefulWidget {
 class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   static const _destinationTextColor = Color(0xFF030744);
   static const double _bookingCardGap = 15;
+  static const double _activeDropoffHeight = 30;
   static final DateTime _phpStyleProfilePhotoStartDate = DateTime(2026, 6, 6);
   static const double _currentUserTopHalfVisibleFractionWeb = 0.55;
   static const double _currentUserTopHalfVisibleFractionMobile = 0.60;
@@ -72,7 +78,6 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   bool _acceptedDefaultLocationFallback = false;
   bool _keepHomeMapInteractionBlocked = false;
   bool _isPressingServicesButton = false;
-  ServiceOption _selectedService = ServiceOption.express;
 
   @override
   void initState() {
@@ -241,7 +246,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     }
     setState(() {
       _acceptedDefaultLocationFallback = false;
-      _selectedService = _selectedService.forDropoff(null);
+      vm.updateServiceForDropoff(null);
     });
     await vm.recenterHomeMap(
       allowSinglePointFit: _acceptedDefaultLocationFallback,
@@ -330,7 +335,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       MaterialPageRoute<ServicesSelection>(
         builder: (_) => ServicesView(
           promotions: promotions,
-          selectedService: _selectedService,
+          selectedService: vm.bookingService,
         ),
       ),
     );
@@ -350,7 +355,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       return;
     }
 
-    final destinationService = service ?? _selectedService.forDropoff(branch);
+    final destinationService = service ?? vm.bookingService.forDropoff(branch);
     final pickup = pickupAddress;
     if (pickup == null) {
       setState(() => dropoffAddress = branch);
@@ -372,20 +377,30 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     if (!mounted ||
         service == null ||
         !service.canBook ||
-        _selectedService == service) {
+        vm.bookingService == service) {
       return;
     }
-    setState(() => _selectedService = service);
-    vm.selectErrandsBooking(service == ServiceOption.errands,
-        deferPricing: deferPricing);
+    setState(() => vm.selectBookingService(service, deferPricing: deferPricing));
   }
 
-  Widget _buildErrandsNote(HomeViewModel vm) {
+  Widget _buildErrandsNote(HomeViewModel vm, {String? activeNote}) {
+    if (activeNote != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 800),
+          child: ErrandsNoteRow(activeNote,
+              key: ValueKey(vm.ongoingOrder?.id), homeRowHeight: _activeDropoffHeight),
+        ),
+      );
+    }
+    final readOnly = vm.submittingErrands;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, _bookingCardGap, 20, 0),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 800),
         child: TextField(
+          readOnly: readOnly,
           controller: vm.errandsNoteController,
           focusNode: _errandsNoteFocus,
           onTapOutside: (_) => _errandsNoteFocus.unfocus(),
@@ -406,10 +421,14 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
           ],
           style: const TextStyle(color: _destinationTextColor, fontSize: 14),
           decoration: InputDecoration(
-            hint: ErrandsHint(
-              focusNode: _errandsNoteFocus,
-              controller: vm.errandsNoteController,
-            ),
+            hint: readOnly
+                ? null
+                : vm.invalidErrandsNote
+                    ? const Text('What to do?', maxLines: 1)
+                    : ErrandsHint(
+                        focusNode: _errandsNoteFocus,
+                        controller: vm.errandsNoteController,
+                      ),
             hintStyle: const TextStyle(color: _destinationTextColor),
             // Material 3 adds 4 more pixels between the prefix and the text.
             prefixIcon: const Padding(
@@ -418,20 +437,24 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             ),
             prefixIconConstraints: const BoxConstraints(minWidth: 40),
             filled: true,
-            fillColor: WidgetStateColor.resolveWith(
-              (states) => states.contains(WidgetState.focused)
-                  ? Colors.white
-                  : destinationIdleColor,
-            ),
+            fillColor: vm.invalidErrandsNote
+                ? Colors.red.shade100
+                : WidgetStateColor.resolveWith(
+                    (states) => states.contains(WidgetState.focused)
+                        ? Colors.white
+                        : destinationIdleColor,
+                  ),
             hoverColor: Colors.transparent,
             counterText: '',
             enabledBorder: const OutlineInputBorder(
               borderSide: BorderSide(color: destinationIdleColor),
               borderRadius: BorderRadius.all(Radius.circular(8)),
             ),
-            focusedBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: Color(0xFF007BFF)),
-              borderRadius: BorderRadius.all(Radius.circular(8)),
+            focusedBorder: OutlineInputBorder(
+              borderSide: BorderSide(
+                color: vm.invalidErrandsNote ? Colors.red : const Color(0xFF007BFF),
+              ),
+              borderRadius: const BorderRadius.all(Radius.circular(8)),
             ),
           ),
         ),
@@ -539,31 +562,6 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       return vm.completedReceiptOrder?.driver ?? vm.ongoingOrder?.driver;
     }
     return vm.ongoingOrder?.driver;
-  }
-
-  String _resolvedDriverName(
-    HomeViewModel vm, {
-    bool useCompletedReceipt = false,
-  }) {
-    return (_resolvedDriver(
-          vm,
-          useCompletedReceipt: useCompletedReceipt,
-        )?.name ??
-        "");
-  }
-
-  String _resolvedDriverInfo(
-    HomeViewModel vm, {
-    bool useCompletedReceipt = false,
-  }) {
-    final driver = _resolvedDriver(
-      vm,
-      useCompletedReceipt: useCompletedReceipt,
-    );
-    final vehicleInfo = driver?.vehicle?.vehicleInfo ?? "";
-    final franchiseNumber = driver?.franchiseNumber;
-    final licenseNumber = driver?.licenseNumber;
-    return "$vehicleInfo${franchiseNumber == null ? "" : "\n$franchiseNumber"}${licenseNumber == null ? "" : " | $licenseNumber"}";
   }
 
   String _driverImageUrlWithCacheBust(
@@ -1506,7 +1504,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     }
     setState(() {
       if (!isPickupFlow) {
-        _selectedService = _selectedService.forDropoff(dropoffAddress);
+        vm.updateServiceForDropoff(dropoffAddress);
       }
     });
 
@@ -1575,7 +1573,11 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     if (pickup is! Address || dropoff is! Address) {
       return;
     }
-    setState(() => _selectedService = _selectedService.forDropoff(dropoff));
+    final service = selection["service"];
+    if (service is! ServiceOption || !service.canBook) return;
+    setState(() {
+      vm.selectHistoryService(service, rebookNote: selection["rebookNote"]);
+    });
     await vm.previewSelectedRouteOnHome(
       pickup: pickup,
       dropoff: dropoff,
@@ -1607,7 +1609,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       vm.clearPickupDisplayState();
     } else {
       dropoffAddress = null;
-      _selectedService = _selectedService.forDropoff(null);
+      vm.updateServiceForDropoff(null);
       if (pickupAddress != null) {
         vm.syncPickupDisplayFromAddress();
       } else {
@@ -2033,11 +2035,25 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
         vm.updateRouteBoundsTopInset(mediaQuery.padding.top);
         final double bookingCardSize =
             ((mediaQuery.size.width - 64) / 3).clamp(0, 120).toDouble();
+        final bookingAction = vm.bookingActionLabel;
+        final isReport = bookingAction == 'REPORT';
+        final isBook = bookingAction == 'BOOK';
+        final useRed = isReport || vm.shouldShowActiveCancelAction;
+        const blue = Color(0xFF007BFF);
+        final bookingActionColor = vm.isPreparing && !isReport
+            ? const Color(0xFF030744).withValues(alpha: 0.2)
+            : isBook
+                ? blue
+                : useRed
+                    ? Colors.red.shade100
+                    : blue.withValues(alpha: 0.1);
+        final bookingActionTextColor =
+            isBook ? Colors.white : (useRed ? Colors.red : blue);
         const bottomSheetBottomSpacing = 32.0;
-        final ongoingSourceLabel =
-            vm.ongoingOrder?.bookingSourceLabel ?? "Via App";
-        final completedReceiptSourceLabel =
-            vm.completedReceiptOrder?.bookingSourceLabel ?? ongoingSourceLabel;
+        final receiptOrder = vm.completedReceiptOrder;
+        final activeNote = vm.activeErrandsNote;
+        final showErrandsNote = activeNote != null ||
+            (vm.isErrandsBooking && _isBookingSelectionFlow(vm));
         return Scaffold(
           key: _scaffoldKey,
           resizeToAvoidBottomInset:
@@ -2359,6 +2375,9 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                           FloatingButton(
                                             icon: Icons.cached_outlined,
                                             onTap: () async {
+                                              if (kReleaseMode && !kIsWeb) {
+                                                unawaited(ClientUpdates.instance.check());
+                                              }
                                               if (!AuthService.isLoggedIn()) {
                                                 Navigator.push(
                                                   context,
@@ -3273,7 +3292,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                         onTap:
                                                                             () {
                                                                           if (locUnavailable) {
-                                                                            _selectedService = _selectedService.forDropoff(null);
+                                                                            vm.updateServiceForDropoff(null);
                                                                             vm.resetUnavailableLocationState();
                                                                           } else {
                                                                             _returnHomeUsingStartupFlow(vm);
@@ -3344,19 +3363,19 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                     maxWidth: 800,
                                                                                   ),
                                                                                   child: Text(
-                                                                                    "${vm.ongoingOrder!.id}  |  ${() {
+                                                                                    "${vm.ongoingOrder!.id} | ${ServiceOption.fromOrder(vm.ongoingOrder!).label} | ${() {
                                                                                       if (vm.ongoingOrder?.status == "pending") {
-                                                                                        if (vm.ongoingOrder!.driver == null) {
-                                                                                          return "Finding a driver";
+                                                                                        if (!vm.ongoingOrder!.hasAssignedDriver) {
+                                                                                          return "Finding a Driver";
                                                                                         } else {
-                                                                                          return "Waiting for driver";
+                                                                                          return "Waiting for Driver";
                                                                                         }
                                                                                       } else if (vm.ongoingOrder?.status == "preparing") {
-                                                                                        return "Going to pickup";
+                                                                                        return "Going to Pickup";
                                                                                       } else if (vm.ongoingOrder?.status == "ready") {
-                                                                                        return "Arrived at pickup";
+                                                                                        return "Arrived at Pickup";
                                                                                       } else if (vm.ongoingOrder?.status == "enroute") {
-                                                                                        return "Going to dropoff";
+                                                                                        return "Going to Dropoff";
                                                                                       } else if (vm.ongoingOrder?.status == "delivered") {
                                                                                         return "Completed";
                                                                                       } else if (vm.ongoingOrder?.status == "cancelled") {
@@ -3433,28 +3452,32 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                   ),
                                                                                 ),
                                                                               ),
-                                                                              child: const Row(
+                                                                              child: Row(
                                                                                 children: [
-                                                                                  SizedBox(
+                                                                                  const SizedBox(
                                                                                     width: 12,
                                                                                   ),
-                                                                                  Icon(
+                                                                                  const Icon(
                                                                                     Icons.search,
                                                                                     color: Color(
                                                                                       0xFF007BFF,
                                                                                     ),
                                                                                   ),
-                                                                                  SizedBox(
+                                                                                  const SizedBox(
                                                                                     width: 8,
                                                                                   ),
-                                                                                  Text(
-                                                                                    "We are doing our best to find a driver",
-                                                                                    style: TextStyle(
-                                                                                      height: 1.05,
-                                                                                      fontSize: 13,
-                                                                                      fontWeight: FontWeight.bold,
-                                                                                      color: Color(
-                                                                                        0xFF007BFF,
+                                                                                  Flexible(
+                                                                                    child: Text(
+                                                                                      vm.ongoingOrder!.hasAssignedDriver
+                                                                                          ? "Waiting for Driver"
+                                                                                          : "We Are Doing Our Best to Find a Driver",
+                                                                                      style: const TextStyle(
+                                                                                        height: 1.05,
+                                                                                        fontSize: 13,
+                                                                                        fontWeight: FontWeight.bold,
+                                                                                        color: Color(
+                                                                                          0xFF007BFF,
+                                                                                        ),
                                                                                       ),
                                                                                     ),
                                                                                   ),
@@ -3500,45 +3523,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                                     width: 12,
                                                                                   ),
                                                                                   Expanded(
-                                                                                    child: Column(
-                                                                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                                                                      children: [
-                                                                                        Padding(
-                                                                                          padding: const EdgeInsets.only(
-                                                                                            right: 12,
-                                                                                          ),
-                                                                                          child: Text(
-                                                                                            capitalizeWords(
-                                                                                              vm.ongoingOrder?.driver?.name,
-                                                                                              alt: "Driver",
-                                                                                            ),
-                                                                                            maxLines: 1,
-                                                                                            overflow: TextOverflow.ellipsis,
-                                                                                            style: const TextStyle(
-                                                                                              height: 1.15,
-                                                                                              fontWeight: FontWeight.bold,
-                                                                                              color: Color(
-                                                                                                0xFF030744,
-                                                                                              ),
-                                                                                            ),
-                                                                                          ),
-                                                                                        ),
-                                                                                        Text(
-                                                                                          capitalizeWords(
-                                                                                            "${vm.ongoingOrder?.driver?.vehicle?.vehicleInfo}${vm.ongoingOrder?.driver?.franchiseNumber == null ? "" : " | ${vm.ongoingOrder?.driver?.franchiseNumber}"}${vm.ongoingOrder?.driver?.licenseNumber == null ? "" : " | ${vm.ongoingOrder?.driver?.licenseNumber}"}",
-                                                                                            alt: "Driver Info",
-                                                                                          ),
-                                                                                          style: const TextStyle(
-                                                                                            height: 1.15,
-                                                                                            fontSize: 12,
-                                                                                            fontWeight: FontWeight.w400,
-                                                                                            color: Color(
-                                                                                              0xFF030744,
-                                                                                            ),
-                                                                                          ),
-                                                                                        ),
-                                                                                      ],
-                                                                                    ),
+                                                                                    child: BookingDriverIdentity(vm.ongoingOrder?.driver),
                                                                                   ),
                                                                                   SizedBox(
                                                                                     width: 44,
@@ -3634,7 +3619,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                               (v) => v.slug == "tricycle",
                                                                               orElse: () => gVehicleTypes.first,
                                                                             );
-                                                                            final labels = vm.homeBookingLabels(previewVehicle, _selectedService);
+                                                                            final labels = vm.homeBookingLabels(previewVehicle, vm.bookingService);
                                                                             final squareSize =
                                                                                 bookingCardSize;
                                                                             final tricycleCard =
@@ -3736,7 +3721,11 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                             return Row(
                                                                               mainAxisAlignment: MainAxisAlignment.center,
                                                                               children: [
-                                                                                tricycleCard,
+                                                                                InkWell(
+                                                                                  borderRadius: BorderRadius.circular(8),
+                                                                                  onTap: vm.canOpenServices ? () => _openServices(vm) : null,
+                                                                                  child: tricycleCard,
+                                                                                ),
                                                                                 const SizedBox(
                                                                                   width: 15,
                                                                                 ),
@@ -4032,9 +4021,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                 ),
                                                               ],
                                                             ),
-                                                  if (vm.isErrandsBooking &&
-                                                      _isBookingSelectionFlow(vm))
-                                                    _buildErrandsNote(vm),
+                                                  if (showErrandsNote)
+                                                    _buildErrandsNote(vm, activeNote: activeNote),
                                                   Padding(
                                                     padding: const EdgeInsets
                                                         .symmetric(
@@ -4236,7 +4224,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                     child: SizedBox(
                                                       height: vm.ongoingOrder !=
                                                               null
-                                                          ? 30
+                                                          ? _activeDropoffHeight
                                                           : null,
                                                       width:
                                                           double.infinity.clamp(
@@ -4424,7 +4412,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                         ? () {
                                                                             if (vm.ongoingOrder?.status ==
                                                                                 "pending") {
-                                                                              return "Waiting";
+                                                                              return orderStatusLabel(
+                                                                                "pending",
+                                                                                hasAssignedDriver: vm.ongoingOrder!.hasAssignedDriver,
+                                                                              );
                                                                             } else if (vm.ongoingOrder?.status ==
                                                                                 "preparing") {
                                                                               final eta = (vm.ongoingOrder?.taxiOrder?.tripDetails?.eta ?? "").trim();
@@ -4472,60 +4463,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                               width: 15),
                                                           Expanded(
                                                             child: ActionButton(
-                                                              text: (() {
-                                                                final order = vm
-                                                                    .ongoingOrder;
-                                                                if (vm
-                                                                    .isOngoingOrderStatusUncertain) {
-                                                                  return "CANCEL";
-                                                                }
-                                                                final status =
-                                                                    (order?.status ??
-                                                                            "")
-                                                                        .trim()
-                                                                        .toLowerCase();
-                                                                final shouldReport =
-                                                                    status ==
-                                                                            "enroute" ||
-                                                                        status ==
-                                                                            "delivered";
-                                                                if (order ==
-                                                                        null ||
-                                                                    status ==
-                                                                        "cancelled") {
-                                                                  return "BOOK";
-                                                                } else if (shouldReport) {
-                                                                  return "REPORT";
-                                                                }
-                                                                return "CANCEL";
-                                                              })(),
-                                                              mainColor: vm
-                                                                      .isPreparing
-                                                                  ? const Color(
-                                                                      0xFF030744,
-                                                                    ).withValues(
-                                                                      alpha:
-                                                                          0.2)
-                                                                  : vm.ongoingOrder ==
-                                                                              null ||
-                                                                          vm.ongoingOrder!.status ==
-                                                                              "cancelled"
-                                                                      ? const Color(
-                                                                          0xFF007BFF,
-                                                                        )
-                                                                      : vm.isOngoingOrderStatusUncertain
-                                                                          ? const Color(
-                                                                              0xFF007BFF,
-                                                                            ).withValues(
-                                                                              alpha: 0.1,
-                                                                            )
-                                                                          : vm.shouldShowActiveCancelAction
-                                                                              ? Colors.red.shade100
-                                                                              : const Color(
-                                                                                  0xFF007BFF,
-                                                                                ).withValues(
-                                                                                  alpha: 0.1,
-                                                                                ),
+                                                              text: bookingAction,
+                                                              mainColor: bookingActionColor,
                                                               onTap: () async {
                                                                 if (!AuthService
                                                                     .isLoggedIn()) {
@@ -4608,21 +4547,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                             "cancelled"
                                                                     ? null
                                                                     : 16.0,
-                                                                color: vm.ongoingOrder ==
-                                                                            null ||
-                                                                        vm.ongoingOrder!.status ==
-                                                                            "cancelled"
-                                                                    ? Colors
-                                                                        .white
-                                                                    : vm.isOngoingOrderStatusUncertain
-                                                                        ? const Color(
-                                                                            0xFF007BFF,
-                                                                          )
-                                                                        : vm.shouldShowActiveCancelAction
-                                                                            ? Colors.red
-                                                                            : const Color(
-                                                                                0xFF007BFF,
-                                                                              ),
+                                                                color: bookingActionTextColor,
                                                                 fontWeight:
                                                                     FontWeight
                                                                         .bold,
@@ -4717,8 +4642,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                               ),
                                       ),
                                     );
-                                    if (!vm.isErrandsBooking ||
-                                        !_isBookingSelectionFlow(vm)) {
+                                    if (!showErrandsNote) {
                                       return bookingPanel;
                                     }
                                     final availableHeight = mediaQuery.size.height -
@@ -4770,7 +4694,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                               ],
                             ),
                           ),
-                        !vm.shouldShowCompletedReceiptOverlay
+                        receiptOrder == null || !vm.shouldShowCompletedReceiptOverlay
                             ? const SizedBox.shrink()
                             : Positioned(
                                 top: 0,
@@ -4843,38 +4767,9 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                 const SizedBox(
                                                   height: 12,
                                                 ),
-                                                Text(
-                                                  capitalizeWords(
-                                                    _resolvedDriverName(
-                                                      vm,
-                                                      useCompletedReceipt: true,
-                                                    ),
-                                                  ),
-                                                  style: const TextStyle(
-                                                    height: 1.15,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: Color(
-                                                      0xFF030744,
-                                                    ),
-                                                  ),
-                                                ),
-                                                Text(
-                                                  capitalizeWords(
-                                                    _resolvedDriverInfo(
-                                                      vm,
-                                                      useCompletedReceipt: true,
-                                                    ),
-                                                    alt: "Driver Info",
-                                                  ),
+                                                BookingDriverIdentity(
+                                                  receiptOrder.driver ?? vm.ongoingOrder?.driver,
                                                   textAlign: TextAlign.center,
-                                                  style: const TextStyle(
-                                                    height: 1.15,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w400,
-                                                    color: Color(
-                                                      0xFF030744,
-                                                    ),
-                                                  ),
                                                 ),
                                                 const SizedBox(
                                                   height: 16,
@@ -4884,575 +4779,11 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                       .symmetric(
                                                     horizontal: 20,
                                                   ),
-                                                  child: Container(
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.white,
-                                                      borderRadius:
-                                                          const BorderRadius
-                                                              .all(
-                                                        Radius.circular(
-                                                          12,
-                                                        ),
-                                                      ),
-                                                      border: Border.all(
-                                                        width: 1,
-                                                        color: const Color(
-                                                          0xFF030744,
-                                                        ).withValues(
-                                                          alpha: 0.15,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    child: Column(
-                                                      children: [
-                                                        const SizedBox(
-                                                            height: 16),
-                                                        Container(
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            color: () {
-                                                              final status = vm
-                                                                  .completedReceiptOrder
-                                                                  ?.status;
-                                                              if (status ==
-                                                                  "pending") {
-                                                                return Colors
-                                                                    .blue
-                                                                    .shade100;
-                                                              } else if (status ==
-                                                                  "preparing") {
-                                                                return Colors
-                                                                    .blue
-                                                                    .shade100;
-                                                              } else if (status ==
-                                                                  "ready") {
-                                                                return Colors
-                                                                    .blue
-                                                                    .shade100;
-                                                              } else if (status ==
-                                                                  "enroute") {
-                                                                return Colors
-                                                                    .blue
-                                                                    .shade100;
-                                                              } else if (status ==
-                                                                  "failed") {
-                                                                return Colors
-                                                                    .red
-                                                                    .shade100;
-                                                              } else if (status ==
-                                                                  "cancelled") {
-                                                                return Colors
-                                                                    .red
-                                                                    .shade100;
-                                                              } else if (vm
-                                                                  .isCompletedReceiptStatus(
-                                                                status,
-                                                              )) {
-                                                                return Colors
-                                                                    .green
-                                                                    .shade100;
-                                                              } else {
-                                                                return Colors
-                                                                    .blue
-                                                                    .shade100;
-                                                              }
-                                                            }(),
-                                                            borderRadius:
-                                                                const BorderRadius
-                                                                    .all(
-                                                              Radius.circular(
-                                                                  4),
-                                                            ),
-                                                          ),
-                                                          child: Padding(
-                                                            padding:
-                                                                const EdgeInsets
-                                                                    .symmetric(
-                                                              vertical: 4,
-                                                              horizontal: 8,
-                                                            ),
-                                                            child: Text(
-                                                              () {
-                                                                final status = vm
-                                                                    .completedReceiptOrder
-                                                                    ?.status;
-                                                                if (status ==
-                                                                    "pending") {
-                                                                  return "Searching";
-                                                                } else if (status ==
-                                                                    "preparing") {
-                                                                  return "Waiting";
-                                                                } else if (status ==
-                                                                    "ready") {
-                                                                  return "Arrived";
-                                                                } else if (status ==
-                                                                    "enroute") {
-                                                                  return "Ongoing";
-                                                                } else if (status ==
-                                                                    "failed") {
-                                                                  return "Failed";
-                                                                } else if (status ==
-                                                                    "cancelled") {
-                                                                  return "Cancelled";
-                                                                } else if (vm
-                                                                    .isCompletedReceiptStatus(
-                                                                  status,
-                                                                )) {
-                                                                  return "Completed";
-                                                                } else {
-                                                                  return "Connecting";
-                                                                }
-                                                              }(),
-                                                              style: TextStyle(
-                                                                height: 1,
-                                                                fontSize: 13,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w400,
-                                                                color: () {
-                                                                  final status = vm
-                                                                      .completedReceiptOrder
-                                                                      ?.status;
-                                                                  if (status ==
-                                                                      "pending") {
-                                                                    return Colors
-                                                                        .blue;
-                                                                  } else if (status ==
-                                                                      "preparing") {
-                                                                    return Colors
-                                                                        .blue;
-                                                                  } else if (status ==
-                                                                      "ready") {
-                                                                    return Colors
-                                                                        .blue;
-                                                                  } else if (status ==
-                                                                      "enroute") {
-                                                                    return Colors
-                                                                        .blue;
-                                                                  } else if (status ==
-                                                                      "failed") {
-                                                                    return Colors
-                                                                        .red;
-                                                                  } else if (status ==
-                                                                      "cancelled") {
-                                                                    return Colors
-                                                                        .red;
-                                                                  } else if (vm
-                                                                      .isCompletedReceiptStatus(
-                                                                    status,
-                                                                  )) {
-                                                                    return Colors
-                                                                        .green;
-                                                                  } else {
-                                                                    return Colors
-                                                                        .blue;
-                                                                  }
-                                                                }(),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 12,
-                                                        ),
-                                                        Text(
-                                                          "${vm.completedReceiptOrder?.id}",
-                                                          style:
-                                                              const TextStyle(
-                                                            height: 1.15,
-                                                            fontSize: 14,
-                                                            fontWeight:
-                                                                FontWeight.bold,
-                                                            color: Color(
-                                                              0xFF030744,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        Text(
-                                                          DateFormat(
-                                                            "MMMM dd, yyy - h:mm a",
-                                                          ).format(
-                                                            vm.completedReceiptOrder
-                                                                    ?.createdAt ??
-                                                                DateTime.now(),
-                                                          ),
-                                                          style:
-                                                              const TextStyle(
-                                                            height: 1.15,
-                                                            fontSize: 12,
-                                                            color: Color(
-                                                              0xFF030744,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                            height: 16),
-                                                        Padding(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .symmetric(
-                                                            horizontal: 12,
-                                                          ),
-                                                          child: Divider(
-                                                            height: 1,
-                                                            thickness: 1,
-                                                            color: const Color(
-                                                              0xFF030744,
-                                                            ).withValues(
-                                                              alpha: 0.15,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 14,
-                                                        ),
-                                                        Row(
-                                                          children: [
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                            Icon(
-                                                              () {
-                                                                final normalizedStatus =
-                                                                    (vm.completedReceiptOrder?.status ??
-                                                                            "")
-                                                                        .trim()
-                                                                        .toLowerCase();
-                                                                if (normalizedStatus ==
-                                                                        "cancelled" ||
-                                                                    normalizedStatus ==
-                                                                        "failed") {
-                                                                  return Icons
-                                                                      .error;
-                                                                }
-                                                                if (vm
-                                                                    .isCompletedReceiptStatus(
-                                                                  normalizedStatus,
-                                                                )) {
-                                                                  return Icons
-                                                                      .check_circle;
-                                                                }
-                                                                return Icons
-                                                                    .outbound;
-                                                              }(),
-                                                              color: () {
-                                                                final normalizedStatus =
-                                                                    (vm.completedReceiptOrder?.status ??
-                                                                            "")
-                                                                        .trim()
-                                                                        .toLowerCase();
-                                                                if (normalizedStatus ==
-                                                                        "cancelled" ||
-                                                                    normalizedStatus ==
-                                                                        "failed") {
-                                                                  return Colors
-                                                                      .red;
-                                                                }
-                                                                if (vm
-                                                                    .isCompletedReceiptStatus(
-                                                                  normalizedStatus,
-                                                                )) {
-                                                                  return const Color(
-                                                                    0xFF2E9E47,
-                                                                  );
-                                                                }
-                                                                return const Color(
-                                                                  0xFF007BFF,
-                                                                );
-                                                              }(),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 8,
-                                                            ),
-                                                            Expanded(
-                                                              child: Text(
-                                                                "${capitalizeWords(
-                                                                  vm
-                                                                      .completedReceiptOrder
-                                                                      ?.driver
-                                                                      ?.vehicle
-                                                                      ?.vehicleType
-                                                                      ?.name,
-                                                                  alt:
-                                                                      "Completed",
-                                                                )} Booking",
-                                                                style:
-                                                                    const TextStyle(
-                                                                  height: 1,
-                                                                  fontSize: 14,
-                                                                  color: Color(
-                                                                    0xFF030744,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            Text(
-                                                              completedReceiptSourceLabel,
-                                                              style:
-                                                                  const TextStyle(
-                                                                height: 1,
-                                                                fontSize: 14,
-                                                                color: Color(
-                                                                  0xFF030744,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 14,
-                                                        ),
-                                                        Padding(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .symmetric(
-                                                            horizontal: 12,
-                                                          ),
-                                                          child: Divider(
-                                                            height: 1,
-                                                            thickness: 1,
-                                                            color: const Color(
-                                                              0xFF030744,
-                                                            ).withValues(
-                                                              alpha: 0.15,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 14,
-                                                        ),
-                                                        Row(
-                                                          children: [
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                            const Icon(
-                                                              Icons.trip_origin,
-                                                              color: Color(
-                                                                0xFF007BFF,
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 8,
-                                                            ),
-                                                            Expanded(
-                                                              child: Text(
-                                                                capitalizeWords(
-                                                                  vm
-                                                                      .completedReceiptOrder
-                                                                      ?.taxiOrder
-                                                                      ?.pickupAddress,
-                                                                ),
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style:
-                                                                    const TextStyle(
-                                                                  color: Color(
-                                                                    0xFF030744,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 12,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 8,
-                                                        ),
-                                                        Row(
-                                                          children: [
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                            const Icon(
-                                                              Icons.trip_origin,
-                                                              color: Colors.red,
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 8,
-                                                            ),
-                                                            Expanded(
-                                                              child: Text(
-                                                                capitalizeWords(
-                                                                  vm
-                                                                      .completedReceiptOrder
-                                                                      ?.taxiOrder
-                                                                      ?.dropoffAddress,
-                                                                ),
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style:
-                                                                    const TextStyle(
-                                                                  color: Color(
-                                                                    0xFF030744,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 12,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 14,
-                                                        ),
-                                                        Padding(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .symmetric(
-                                                            horizontal: 12,
-                                                          ),
-                                                          child: Divider(
-                                                            height: 1,
-                                                            thickness: 1,
-                                                            color: const Color(
-                                                              0xFF030744,
-                                                            ).withValues(
-                                                              alpha: 0.15,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 12,
-                                                        ),
-                                                        Row(
-                                                          children: [
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                            Padding(
-                                                              padding:
-                                                                  const EdgeInsets
-                                                                      .all(
-                                                                1,
-                                                              ),
-                                                              child: Container(
-                                                                width: 21,
-                                                                height: 21,
-                                                                decoration:
-                                                                    BoxDecoration(
-                                                                  border: Border
-                                                                      .all(
-                                                                    color: Colors
-                                                                        .green,
-                                                                    width: 2,
-                                                                  ),
-                                                                  borderRadius:
-                                                                      const BorderRadius
-                                                                          .all(
-                                                                    Radius
-                                                                        .circular(
-                                                                      1000,
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                                child:
-                                                                    const Center(
-                                                                  child: Text(
-                                                                    "₱",
-                                                                    style:
-                                                                        TextStyle(
-                                                                      height: 1,
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .bold,
-                                                                      color: Colors
-                                                                          .green,
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 8,
-                                                            ),
-                                                            const Text(
-                                                              "Total Fare",
-                                                              style: TextStyle(
-                                                                color: Color(
-                                                                  0xFF030744,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const Expanded(
-                                                              child: SizedBox
-                                                                  .shrink(),
-                                                            ),
-                                                            Text(
-                                                              "₱${formatBookingFare(vm.displayedCompletedReceiptFare)}",
-                                                              style:
-                                                                  const TextStyle(
-                                                                color: Color(
-                                                                  0xFF030744,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 12,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 8,
-                                                        ),
-                                                        Row(
-                                                          children: [
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                            const Icon(
-                                                              Icons
-                                                                  .credit_score_outlined,
-                                                              color:
-                                                                  Colors.green,
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 8,
-                                                            ),
-                                                            const Text(
-                                                              "Payment Method",
-                                                              style: TextStyle(
-                                                                color: Color(
-                                                                  0xFF030744,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const Expanded(
-                                                              child: SizedBox
-                                                                  .shrink(),
-                                                            ),
-                                                            Text(
-                                                              vm.completedReceiptOrder
-                                                                          ?.paymentMethodId ==
-                                                                      1
-                                                                  ? "Cash"
-                                                                  : "Load",
-                                                              style:
-                                                                  const TextStyle(
-                                                                color: Color(
-                                                                  0xFF030744,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 14,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 14,
-                                                        ),
-                                                      ],
+                                                  child: BookingSummaryCard(
+                                                    order: receiptOrder,
+                                                    showReceiptHeader: true,
+                                                    fareText: formatBookingFare(
+                                                      vm.displayedCompletedReceiptFare,
                                                     ),
                                                   ),
                                                 ),
@@ -5474,7 +4805,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                     ).withValues(
                                                       alpha: 0.1,
                                                     ),
-                                                    text: "Return to home",
+                                                    text: "Return to Home",
                                                     style: const TextStyle(
                                                       height: 1,
                                                       fontSize: 14,
@@ -5553,42 +4884,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                 width: 12,
                                               ),
                                               Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      capitalizeWords(
-                                                        vm.ongoingOrder?.driver
-                                                            ?.name,
-                                                        alt: "Driver",
-                                                      ),
-                                                      style: const TextStyle(
-                                                        height: 1.15,
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                        color: Color(
-                                                          0xFF030744,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      capitalizeWords(
-                                                        "${vm.ongoingOrder?.driver?.vehicle?.vehicleInfo}${vm.ongoingOrder?.driver?.franchiseNumber == null ? "" : " | ${vm.ongoingOrder?.driver?.franchiseNumber}"}${vm.ongoingOrder?.driver?.licenseNumber == null ? "" : " | ${vm.ongoingOrder?.driver?.licenseNumber}"}",
-                                                        alt: "Driver Info",
-                                                      ),
-                                                      style: const TextStyle(
-                                                        height: 1.15,
-                                                        fontSize: 12,
-                                                        fontWeight:
-                                                            FontWeight.w400,
-                                                        color: Color(
-                                                          0xFF030744,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
+                                                child: BookingDriverIdentity(vm.ongoingOrder?.driver),
                                               ),
                                               const SizedBox(width: 20),
                                               SizedBox(

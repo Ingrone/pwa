@@ -1,7 +1,7 @@
 {
   "name": "ppc-toda",
   "private": true,
-  "version": "1.0.51",
+  "version": "1.0.52",
   "scripts": {
     "sync-version": "node scripts/sync-pubspec-version.cjs",
     "version:set": "node scripts/sync-pubspec-version.cjs",
@@ -9,8 +9,12 @@
     "kill-all": "node scripts/kill-all.cjs",
     "release": "node scripts/release.cjs",
     "release:web": "node scripts/release.cjs web",
-    "release:apk": "node scripts/release.cjs apk",
-    "release:ios": "node scripts/release.cjs ios"
+    "release:apk": "node scripts/shorebird.cjs release apk",
+    "release:ios": "node scripts/shorebird.cjs release ios",
+    "ota:status": "shorebird releases list",
+    "release:android": "node scripts/shorebird.cjs release android",
+    "patch:android": "node scripts/shorebird.cjs patch android",
+    "patch:ios": "node scripts/shorebird.cjs patch ios"
   },
   "dependencies": {
     "firebase": "^12.14.0"
