@@ -176,7 +176,24 @@ function verifyBuildWebVersion(versionTag) {
   }
 }
 
+// Static web files can replace the icon subsets generated for this build.
+function verifyFlutterFonts() {
+  const assets = path.join(rootDir, "build", "web", "assets");
+  const manifest = JSON.parse(fs.readFileSync(path.join(assets, "FontManifest.json"), "utf8"));
+  const fonts = manifest.flatMap(({ fonts }) => fonts.map(({ asset }) => asset));
+  for (const asset of ["FontManifest.json", ...fonts]) {
+    const override = path.join("web", "assets", asset);
+    if (fs.existsSync(override)) {
+      throw new Error(`Remove the static Flutter font override ${override} and rebuild web.`);
+    }
+    if (!fs.existsSync(path.join(assets, asset))) {
+      throw new Error(`Missing Flutter web font asset: ${asset}`);
+    }
+  }
+}
+
 const versionTag = getVersionTag();
+verifyFlutterFonts();
 updateFlutterBootstrap(versionTag);
 updateBuildWebIndexHtml(versionTag);
 updateBuildWebSw(versionTag);
