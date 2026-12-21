@@ -1,7 +1,7 @@
 {
   "name": "ppc-toda",
   "private": true,
-  "version": "1.0.52",
+  "version": "1.0.54",
   "scripts": {
     "sync-version": "node scripts/sync-pubspec-version.cjs",
     "version:set": "node scripts/sync-pubspec-version.cjs",

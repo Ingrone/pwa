@@ -7,8 +7,5 @@
 # It is not a secret and can be shared publicly.
 app_id: f587a495-4193-4831-a2dd-721416f4c0a5
 
-# auto_update controls if Shorebird should automatically update in the background on launch.
-# If auto_update: false, you will need to use package:shorebird_code_push to trigger updates.
-# https://pub.dev/packages/shorebird_code_push
-# Uncomment the following line to disable automatic updates.
-# auto_update: false
+# ClientUpdates awaits the launch download before requesting an Android restart.
+auto_update: false

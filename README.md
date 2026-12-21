@@ -2,6 +2,23 @@
 
 PPC TODA
 
+## Mobile updates
+
+ClientUpdates checks Shorebird at startup, when returning from the background,
+and on Home refresh. Keep `auto_update: false` in shorebird.yaml so the Dart
+code can wait for the download and request an Android restart.
+
+Android restarts in the foreground, including during an active booking.
+Unsaved input can be lost. On launch the signed-in client fetches its ongoing
+booking again. A background download waits for the app to return to the
+foreground. iOS applies the patch on the next cold start. Web uses its
+existing release workflow.
+
+The Android restart helper requires a new Shorebird base release. Use
+`npm run release:apk` with an unused build number for direct APK distribution.
+Keep the original APK for that release. Use `npm run patch:android` for
+compatible Dart changes against the same version in pubspec.yaml.
+
 ## Commands
 
 ### Kill Stuck Dev Runs

@@ -109,6 +109,70 @@ void main() {
     expect(updates.status, 'Original release');
   });
 
+  test('restart once after download in foreground', () async {
+    final attempts = <int>[];
+    final live = ClientUpdates(engine, restart: (number) async {
+      expect(engine.downloads, 1);
+      attempts.add(number);
+      return true;
+    });
+    addTearDown(live.dispose);
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await live.check();
+    expect(attempts, isEmpty);
+    engine.result = UpdateStatus.outdated;
+    await live.check();
+    await live.check();
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(attempts, [2]);
+  });
+
+  test('a background download waits for foreground before restart', () async {
+    final attempts = <int>[];
+    final live = ClientUpdates(engine, restart: (number) async {
+      attempts.add(number);
+      return true;
+    });
+    addTearDown(live.dispose);
+    engine.result = UpdateStatus.outdated;
+    live.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await live.check();
+    expect(attempts, isEmpty);
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(attempts, [2]);
+  });
+
+  test('a declined restart can retry on resume without another download',
+      () async {
+    var attempts = 0;
+    final live = ClientUpdates(engine, restart: (_) async => ++attempts > 1);
+    addTearDown(live.dispose);
+    engine.result = UpdateStatus.outdated;
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await live.check();
+    expect(attempts, 1);
+    live.didChangeAppLifecycleState(AppLifecycleState.paused);
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(attempts, 2);
+    expect(engine.downloads, 1);
+  });
+
+  test('a rollback to the base release never forces restart', () async {
+    var attempts = 0;
+    final live = ClientUpdates(engine, restart: (_) async {
+      attempts++;
+      return true;
+    });
+    addTearDown(live.dispose);
+    engine.result = UpdateStatus.restartRequired;
+    engine.next = null;
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await live.check();
+    expect(live.restartRequired, isTrue);
+    expect(live.next, 0);
+    expect(attempts, 0);
+  });
+
   testWidgets('no polling while open and one check per background return',
       (tester) async {
     final live = ClientUpdates(engine);
@@ -123,24 +187,24 @@ void main() {
       live.didChangeAppLifecycleState(AppLifecycleState.inactive);
       live.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await tester.pump(const Duration(hours: 2));
-      expect(engine.checks, 0);
+      expect(engine.checks, 1);
 
       engine.result = UpdateStatus.outdated;
       live.didChangeAppLifecycleState(AppLifecycleState.hidden);
       live.didChangeAppLifecycleState(AppLifecycleState.paused);
       await tester.pump(const Duration(hours: 1));
-      expect(engine.checks, 0);
+      expect(engine.checks, 1);
       live.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await tester.pump();
       live.didChangeAppLifecycleState(AppLifecycleState.resumed);
-      expect(engine.checks, 1);
+      expect(engine.checks, 2);
       expect(live.restartRequired, isTrue);
 
       engine.result = UpdateStatus.restartRequired;
       live.didChangeAppLifecycleState(AppLifecycleState.paused);
       live.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await tester.pump();
-      expect(engine.checks, 2);
+      expect(engine.checks, 3);
       expect(engine.downloads, 1);
     } finally {
       live.dispose();

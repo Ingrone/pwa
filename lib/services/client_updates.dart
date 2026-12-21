@@ -1,12 +1,23 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shorebird_code_push/shorebird_code_push.dart';
 
 class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
-  ClientUpdates(this._updater);
+  ClientUpdates(this._updater, {this.restart});
 
-  static final instance = ClientUpdates(ShorebirdUpdater());
+  final Future<bool> Function(int)? restart;
+  bool _restarting = false;
+  bool _visible = false;
+  static const _channel = MethodChannel('com.ppctoda.customer/ota');
+
+  static final instance = ClientUpdates(ShorebirdUpdater(),
+      restart: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? (patch) async =>
+              await _channel.invokeMethod<bool>('restart', patch) ?? false
+          : null);
   final ShorebirdUpdater _updater;
   bool _wasInBackground = false;
   bool _started = false;
@@ -35,13 +46,19 @@ class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
     if (_started || !available) return;
     _started = true;
     WidgetsBinding.instance.addObserver(this);
-    // The engine already checks on cold start. Only read local state here.
-    unawaited(check(localOnly: true));
+    _visible =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    unawaited(check());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Ignore the initial resume and temporary interruptions while visible.
+    _visible = state == AppLifecycleState.resumed;
+    if (_visible && restart != null && restartRequired && next! > 0) {
+      _wasInBackground = false;
+      unawaited(_restartIfReady());
+      return;
+    }
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _wasInBackground = true;
@@ -51,8 +68,26 @@ class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _restartIfReady() async {
+    if (_disposed ||
+        !_visible ||
+        _restarting ||
+        restart == null ||
+        !restartRequired ||
+        next! <= 0) {
+      return;
+    }
+    _restarting = true;
+    try {
+      _restarting = await restart!(next!);
+    } catch (error) {
+      _restarting = false;
+      debugPrint('ClientOTA restart deferred: $error');
+    }
+  }
+
   Future<void> check({bool localOnly = false}) async {
-    if (_disposed || busy || !available) return;
+    if (_disposed || busy || _restarting || !available) return;
     busy = true;
     if (!localOnly) {
       failed = false;
@@ -68,6 +103,8 @@ class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
       final pending = await _updater.readNextPatch();
       current = active?.number ?? 0;
       next = pending?.number ?? 0;
+      debugPrint('ClientOTA active=$current next=$next foreground=$_visible');
+      if (!localOnly) await _restartIfReady();
     } catch (_) {
       // A patch service outage must not interrupt bookings or session state.
       failed = true;

@@ -29,8 +29,8 @@ void main() async {
   try {
     await PushService.initialize();
   } catch (_) {}
-  if (kReleaseMode && !kIsWeb) ClientUpdates.instance.start();
   runApp(const MyApp());
+  if (kReleaseMode && !kIsWeb) ClientUpdates.instance.start();
 }
 
 class MyApp extends StatelessWidget {

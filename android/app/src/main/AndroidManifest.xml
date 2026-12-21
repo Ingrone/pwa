@@ -24,6 +24,12 @@
         android:icon="@mipmap/ic_launcher"
         android:label="PPC TODA">
         <activity
+            android:name=".PatchRestartActivity"
+            android:exported="false"
+            android:process=":patch_restart"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity
             android:name=".MainActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:exported="true"
