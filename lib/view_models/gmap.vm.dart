@@ -1,5 +1,7 @@
 // ignore_for_file: avoid_web_libraries_in_flutter
 
+import 'package:pwa/services/booking_diagnostics.dart';
+import 'package:pwa/models/order.model.dart' as diagnostics_model;
 import 'dart:math';
 import 'dart:async';
 import 'package:pwa/utils/data.dart';
@@ -17,6 +19,8 @@ import 'package:pwa/models/api_response.model.dart';
 import 'package:pwa/services/geocoder.service.dart';
 
 class GMapViewModel extends BaseViewModel {
+  diagnostics_model.Order? get diagnosticOrder => null;
+
   static const Duration _minimumLoadingIndicatorDuration =
       Duration(milliseconds: 350);
   static const Duration _defaultMapMoveDebounceDuration =
@@ -924,7 +928,15 @@ class GMapViewModel extends BaseViewModel {
           );
         }
       }
-    } catch (_) {
+    } catch (error) {
+      if (diagnosticOrder != null) {
+        BookingDiagnostics.instance.log(
+          BookingEvent.routeError,
+          order: diagnosticOrder,
+          reason: BookingReason.pickup,
+          error: error,
+        );
+      }
       // Ignore temporary polyline failures.
     }
     notifyListeners();
@@ -1005,7 +1017,15 @@ class GMapViewModel extends BaseViewModel {
           );
         }
       }
-    } catch (_) {
+    } catch (error) {
+      if (diagnosticOrder != null) {
+        BookingDiagnostics.instance.log(
+          BookingEvent.routeError,
+          order: diagnosticOrder,
+          reason: BookingReason.dropoff,
+          error: error,
+        );
+      }
       // Ignore temporary polyline failures.
     }
     notifyListeners();

@@ -1,5 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
 
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'dart:async';
 import 'package:pwa/requests/load.request.dart';
 import 'dart:convert';
@@ -58,6 +59,9 @@ class HomeViewModel extends GMapViewModel {
   String? lastStatus;
   String cancelRequestStatus = "";
   Order? ongoingOrder;
+  @override
+  Order? get diagnosticOrder => ongoingOrder;
+
   Order? deliveredReceiptOrder;
   double rating = 5.0;
   int vehicleIndex = 0;
@@ -1579,6 +1583,11 @@ class HomeViewModel extends GMapViewModel {
       }
 
       cHeaders = null;
+      BookingDiagnostics.instance.log(
+        BookingEvent.bookingRemoved,
+        order: ongoingOrder,
+        reason: BookingReason.cancelled,
+      );
       ongoingOrder = null;
       bookingId = 0;
       snackShown = true;
@@ -2211,6 +2220,16 @@ class HomeViewModel extends GMapViewModel {
     bool forceStop = false,
     String? signalReason,
   }) async {
+    final trace = BookingDiagnostics.instance.nextRequest();
+    final actor = AuthService.currentUser?.id;
+    final beforeRefresh = ongoingOrder;
+    BookingDiagnostics.instance.log(
+      BookingEvent.refreshRequested,
+      order: beforeRefresh,
+      request: trace,
+      reason: refresh ? BookingReason.manual : BookingReason.automatic,
+    );
+
     final previousOrder = ongoingOrder;
     setBusyForObject(previousOrder, true);
     if (refresh) {
@@ -2243,6 +2262,14 @@ class HomeViewModel extends GMapViewModel {
         return;
       }
       final fetchedOngoingOrder = await taxiRequest.ongoingOrderRequest();
+      BookingDiagnostics.instance.log(
+        BookingEvent.apiResponse,
+        order: fetchedOngoingOrder,
+        id: fetchedOngoingOrder == null ? beforeRefresh?.id : null,
+        request: trace,
+        actor: actor,
+        reason: fetchedOngoingOrder == null ? BookingReason.emptyResponse : null,
+      );
       if (fetchedOngoingOrder == null) {
         if (hadExistingOngoingOrder &&
             previousOrderCode.isNotEmpty &&
@@ -2263,6 +2290,13 @@ class HomeViewModel extends GMapViewModel {
             return;
           }
         }
+        BookingDiagnostics.instance.log(
+          BookingEvent.bookingRemoved,
+          order: ongoingOrder ?? beforeRefresh,
+          actor: actor,
+          request: trace,
+          reason: BookingReason.emptyResponse,
+        );
         ongoingOrder = null;
         await loadUIByOngoingOrderStatus();
         return;
@@ -2279,6 +2313,13 @@ class HomeViewModel extends GMapViewModel {
           (_submittedBookingFare != null && !isSubmittedBooking)) {
         _submittedBookingFare = null;
       }
+      BookingDiagnostics.instance.log(
+        BookingEvent.bookingReceived,
+        order: fetchedOngoingOrder,
+        request: trace,
+        actor: actor,
+        signal: _latestFirestoreStatus,
+      );
       ongoingOrder = fetchedOngoingOrder;
       if (_submittedErrandsNote case final submitted?) {
         if (submitted.orderId != fetchedOngoingOrder.id) {
@@ -2382,8 +2423,22 @@ class HomeViewModel extends GMapViewModel {
         bookingId = ongoingOrder?.id ?? 0;
         notifyListeners();
       }
-    } catch (_) {
+    } catch (error) {
+      BookingDiagnostics.instance.log(
+        BookingEvent.refreshFailed,
+        order: ongoingOrder ?? beforeRefresh,
+        request: trace,
+        actor: actor,
+        error: error,
+      );
       if (!hadExistingOngoingOrder) {
+        BookingDiagnostics.instance.log(
+          BookingEvent.bookingRemoved,
+          order: ongoingOrder ?? beforeRefresh,
+          actor: actor,
+          request: trace,
+          reason: BookingReason.refreshError,
+        );
         ongoingOrder = null;
         await loadUIByOngoingOrderStatus();
       }
@@ -3345,6 +3400,11 @@ class HomeViewModel extends GMapViewModel {
     selectedVehicle = null;
     dropoffAddress = null;
     pickupAddress = null;
+    BookingDiagnostics.instance.log(
+      BookingEvent.bookingRemoved,
+      order: ongoingOrder,
+      reason: BookingReason.cleanup,
+    );
     ongoingOrder = null;
     deliveredReceiptOrder = null;
     _isRefreshingOngoingOrderFromSignal = false;
@@ -3427,6 +3487,15 @@ class HomeViewModel extends GMapViewModel {
             final hasMeaningfulNextStatus =
                 _isMeaningfulOrderStatus(nextStatus);
             final nextDriverId = "${event.data()?["driver_id"] ?? ""}".trim();
+            BookingDiagnostics.instance.log(
+              BookingEvent.firebaseSnapshot,
+              order: ongoingOrder,
+              code: orderCode,
+              signal: nextStatus,
+              assigned: int.tryParse(nextDriverId),
+              cached: event.metadata.isFromCache,
+              pendingWrites: event.metadata.hasPendingWrites,
+            );
             final nextMarkupAmount =
                 parseDouble(event.data()?["markup_amount"], "markup_amount");
             final nextIncludesRideCover = parseBool(
@@ -3895,6 +3964,11 @@ class HomeViewModel extends GMapViewModel {
           case "failed":
             cHeaders = null;
             notifyListeners();
+            BookingDiagnostics.instance.log(
+              BookingEvent.bookingRemoved,
+              order: ongoingOrder,
+              reason: BookingReason.failed,
+            );
             ongoingOrder = null;
             break;
           case "cancelled":
@@ -3903,6 +3977,11 @@ class HomeViewModel extends GMapViewModel {
           default:
             cHeaders = null;
             notifyListeners();
+            BookingDiagnostics.instance.log(
+              BookingEvent.bookingRemoved,
+              order: ongoingOrder,
+              reason: BookingReason.unknownStatus,
+            );
             ongoingOrder = null;
             break;
         }

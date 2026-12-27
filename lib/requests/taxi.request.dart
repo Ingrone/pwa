@@ -1,5 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
 
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'package:dio/dio.dart';
 import 'package:pwa/utils/data.dart';
 import 'package:pwa/constants/api.dart';
@@ -64,11 +65,20 @@ class TaxiRequest extends HttpService {
   }
 
   Future<Order?> ongoingOrderRequest() async {
+    final diagnosticsActor = AuthService.currentUser?.id;
     final apiResult = await get(
       Api.bookingCurrent,
       includeHeaders: true,
     );
     final apiResponse = ApiResponse.fromResponse(apiResult);
+    if (!apiResponse.allGood) {
+      BookingDiagnostics.instance.log(
+        BookingEvent.apiError,
+        http: apiResult.statusCode,
+        actor: diagnosticsActor,
+        reason: BookingReason.request,
+      );
+    }
     final body = apiResponse.body;
     if (body is Map<String, dynamic> && body.containsKey("order")) {
       final orderData = body["order"];
@@ -227,11 +237,17 @@ class TaxiRequest extends HttpService {
   Future<ApiResponse> placeNewOrderRequest({
     required Map<String, dynamic> params,
   }) async {
+    final diagnosticsActor = AuthService.currentUser?.id;
     try {
       final apiResult = await post(
         Api.bookingSubmit,
         params,
         jsonBooleanFields: const {'has_luggage'},
+      );
+      BookingDiagnostics.instance.log(
+        BookingEvent.submitResponse,
+        http: apiResult.statusCode,
+        actor: diagnosticsActor,
       );
       final apiResponse = ApiResponse.fromResponse(apiResult);
       return apiResponse;
@@ -346,12 +362,19 @@ class TaxiRequest extends HttpService {
     required bool rebook,
     required String reason,
   }) async {
+    final diagnosticsActor = AuthService.currentUser?.id;
     try {
       final apiResult = await get(
         "${Api.bookingCancel}/$id?rebook=${rebook ? 1 : 0}",
         queryParameters: {
           "reason": reason,
         },
+      );
+      BookingDiagnostics.instance.log(
+        BookingEvent.cancelResponse,
+        id: id,
+        http: apiResult.statusCode,
+        actor: diagnosticsActor,
       );
       return ApiResponse.fromResponse(apiResult);
     } catch (e) {
@@ -364,6 +387,7 @@ class TaxiRequest extends HttpService {
     required int targetDriverId,
     String? reason,
   }) async {
+    final diagnosticsActor = AuthService.currentUser?.id;
     try {
       final apiResult = await post(
         "${Api.baseUrl}/booking/order/$id/pass",
@@ -371,6 +395,12 @@ class TaxiRequest extends HttpService {
           "target_driver_id": targetDriverId,
           "reason": reason ?? "pass",
         },
+      );
+      BookingDiagnostics.instance.log(
+        BookingEvent.passResponse,
+        id: id,
+        http: apiResult.statusCode,
+        actor: diagnosticsActor,
       );
       return ApiResponse.fromResponse(apiResult);
     } catch (e) {

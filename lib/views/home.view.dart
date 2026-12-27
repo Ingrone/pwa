@@ -1,5 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
 
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'package:pwa/widgets/booking_driver_identity.dart';
 import 'package:pwa/widgets/booking_summary_card.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -67,6 +68,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   static const double _currentUserTopHalfVisibleFractionMobile = 0.60;
   static const Duration _homeMapDragUnlockDelay = Duration(seconds: 1);
   ValueNotifier<int> itemsIndex = ValueNotifier(0);
+  final _frames = BookingFrameTrace();
   final HomeViewModel homeViewModel = HomeViewModel();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final FocusNode _errandsNoteFocus = FocusNode();
@@ -93,6 +95,16 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
         _requestStartupPermissions(),
       );
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      BookingDiagnostics.instance.log(
+        BookingEvent.appResumed,
+        order: homeViewModel.ongoingOrder,
+      );
+    }
   }
 
   @override
@@ -2031,6 +2043,8 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       viewModelBuilder: () => homeViewModel,
       onViewModelReady: (vm) => vm.initialise(),
       builder: (context, vm, child) {
+        final frameOrder = vm.ongoingOrder;
+        _frames.observe(frameOrder, () => mounted && identical(vm.ongoingOrder, frameOrder));
         final mediaQuery = MediaQuery.of(context);
         vm.updateRouteBoundsTopInset(mediaQuery.padding.top);
         final double bookingCardSize =
