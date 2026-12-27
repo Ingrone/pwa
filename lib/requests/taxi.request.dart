@@ -65,10 +65,19 @@ class TaxiRequest extends HttpService {
   }
 
   Future<Order?> ongoingOrderRequest() async {
+    int? observation;
+    bookingProbe((p) => observation = p.start(TracePoint.currentRequest));
     final diagnosticsActor = AuthService.currentUser?.id;
     final apiResult = await get(
       Api.bookingCurrent,
       includeHeaders: true,
+    );
+    bookingProbe(
+      (p) => p.finish(
+        observation,
+        http: apiResult.statusCode,
+        body: apiResult.data,
+      ),
     );
     final apiResponse = ApiResponse.fromResponse(apiResult);
     if (!apiResponse.allGood) {
@@ -237,6 +246,8 @@ class TaxiRequest extends HttpService {
   Future<ApiResponse> placeNewOrderRequest({
     required Map<String, dynamic> params,
   }) async {
+    int? observation;
+    bookingProbe((p) => observation = p.start(TracePoint.submitStart));
     final diagnosticsActor = AuthService.currentUser?.id;
     try {
       final apiResult = await post(
@@ -244,6 +255,13 @@ class TaxiRequest extends HttpService {
         params,
         jsonBooleanFields: const {'has_luggage'},
       );
+    bookingProbe(
+      (p) => p.finish(
+        observation,
+        http: apiResult.statusCode,
+        body: apiResult.data,
+      ),
+    );
       BookingDiagnostics.instance.log(
         BookingEvent.submitResponse,
         http: apiResult.statusCode,
@@ -252,6 +270,7 @@ class TaxiRequest extends HttpService {
       final apiResponse = ApiResponse.fromResponse(apiResult);
       return apiResponse;
     } catch (e) {
+      bookingProbe((p) => p.finish(observation, error: e));
       throw e.toString();
     }
   }
@@ -280,6 +299,8 @@ class TaxiRequest extends HttpService {
     required int vehicleTypeId,
     required List<VehicleType> types,
   }) async {
+    int? observation;
+    bookingProbe((p) => observation = p.start(TracePoint.searchStart));
     Map<String, dynamic>? queryParameters;
     final endpoint = "/vehicle/$vehicleTypeId/find_available";
     try {
@@ -305,6 +326,13 @@ class TaxiRequest extends HttpService {
           endpoint,
           queryParameters: queryParameters,
         );
+    bookingProbe(
+      (p) => p.finish(
+        observation,
+        http: apiResult.statusCode,
+        body: apiResult.data,
+      ),
+    );
         final apiResponse = ApiResponse.fromResponse(
           apiResult,
         );
@@ -313,6 +341,12 @@ class TaxiRequest extends HttpService {
           otherVehicleOpen = false;
           availableDriver = AvailableDriver.fromJson(
             apiResponse.body,
+          );
+          bookingProbe(
+            (p) => p.emit(
+              TracePoint.driverFound,
+              target: availableDriver?.driver?.id,
+            ),
           );
           return availableDriver;
         } else {
@@ -344,12 +378,14 @@ class TaxiRequest extends HttpService {
           // if (availableVehicles.isEmpty) {
           //   otherVehicleOpen = false;
           // } else {
+          bookingProbe((p) => p.emit(TracePoint.noMatchingDriver));
           otherVehicleOpen = true;
           return null;
           // }
         }
       }
     } catch (e) {
+      bookingProbe((p) => p.finish(observation, error: e));
       availableDriver = null;
       availableVehicles = [];
       otherVehicleOpen = false;
@@ -362,6 +398,8 @@ class TaxiRequest extends HttpService {
     required bool rebook,
     required String reason,
   }) async {
+    int? observation;
+    bookingProbe((p) => observation = p.start(TracePoint.cancelStart, id: id));
     final diagnosticsActor = AuthService.currentUser?.id;
     try {
       final apiResult = await get(
@@ -369,6 +407,14 @@ class TaxiRequest extends HttpService {
         queryParameters: {
           "reason": reason,
         },
+      );
+      bookingProbe(
+        (p) => p.finish(
+          observation,
+          http: apiResult.statusCode,
+          body: apiResult.data,
+          id: id,
+        ),
       );
       BookingDiagnostics.instance.log(
         BookingEvent.cancelResponse,
@@ -378,6 +424,7 @@ class TaxiRequest extends HttpService {
       );
       return ApiResponse.fromResponse(apiResult);
     } catch (e) {
+      bookingProbe((p) => p.finish(observation, error: e, id: id));
       throw e.toString();
     }
   }
@@ -387,6 +434,14 @@ class TaxiRequest extends HttpService {
     required int targetDriverId,
     String? reason,
   }) async {
+    int? observation;
+    bookingProbe(
+      (p) => observation = p.start(
+        TracePoint.rebookStart,
+        id: id,
+        target: targetDriverId,
+      ),
+    );
     final diagnosticsActor = AuthService.currentUser?.id;
     try {
       final apiResult = await post(
@@ -396,6 +451,14 @@ class TaxiRequest extends HttpService {
           "reason": reason ?? "pass",
         },
       );
+      bookingProbe(
+        (p) => p.finish(
+          observation,
+          http: apiResult.statusCode,
+          body: apiResult.data,
+          id: id,
+        ),
+      );
       BookingDiagnostics.instance.log(
         BookingEvent.passResponse,
         id: id,
@@ -404,6 +467,7 @@ class TaxiRequest extends HttpService {
       );
       return ApiResponse.fromResponse(apiResult);
     } catch (e) {
+      bookingProbe((p) => p.finish(observation, error: e, id: id));
       throw "$e";
     }
   }

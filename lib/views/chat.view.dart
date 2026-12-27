@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_diagnostics.dart';
 // ignore_for_file: depend_on_referenced_packages
 
 import 'dart:async';
@@ -341,6 +342,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     final isCancellationRequest = isRequestCancellationMessage(trimmedMessage);
     if (isCancellationRequest) {
+      bookingProbe((p) => p.emit(TracePoint.cancelChat, order: widget.order));
       await _sendQuickChatText(
         vm,
         trimmedMessage,
@@ -638,6 +640,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   ) async {
     try {
       AlertService().showLoading();
+      bookingProbe(
+        (p) => p.emit(TracePoint.rebookFromChat, order: widget.order),
+      );
       final apiResponse = await _taxiRequest.passOrderRequest(
         reason: "rebook",
         id: widget.order.id!,

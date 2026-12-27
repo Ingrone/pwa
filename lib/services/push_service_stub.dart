@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -256,6 +257,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     _notifDebug('background firebase init ignored error=$e');
   }
   await StorageService.getPrefs();
+  bookingProbe((p) => p.notification(TracePoint.pushBackground, message));
   _notifDebug('background prefs ready');
   await PushService.showLocalNotification(message);
   _notifDebug('background handler complete messageId=${message.messageId}');
@@ -553,6 +555,12 @@ class PushService {
       _notifDebug(
         'firebase permission status=${settings.authorizationStatus}',
       );
+      bookingProbe(
+        (p) => p.emit(
+          TracePoint.permissionChecked,
+          flag: settings.authorizationStatus == AuthorizationStatus.denied,
+        ),
+      );
       if (settings.authorizationStatus == AuthorizationStatus.denied &&
           !AuthService.inReviewMode()) {
         permissionDialogShown = true;
@@ -634,6 +642,7 @@ class PushService {
         'foreground listener attaching existing=${_messageSubscription != null}');
     _messageSubscription ??= FirebaseMessaging.onMessage.listen(
       (RemoteMessage message) async {
+        bookingProbe((p) => p.notification(TracePoint.pushForeground, message));
         _notifDebug(
           'receive foreground messageId=${message.messageId} '
           'sentTime=${message.sentTime} ttl=${message.ttl} '
@@ -653,6 +662,7 @@ class PushService {
         'open listener attaching existing=${_messageOpenedSubscription != null}');
     _messageOpenedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen(
       (RemoteMessage message) async {
+        bookingProbe((p) => p.notification(TracePoint.pushOpened, message));
         await _handleOpenedRemoteMessage(
           message,
           source: 'on_message_opened_app',
@@ -670,6 +680,7 @@ class PushService {
       if (message == null) {
         return;
       }
+      bookingProbe((p) => p.notification(TracePoint.pushLaunch, message));
       await _handleOpenedRemoteMessage(
         message,
         source: 'initial_remote_message',
@@ -737,6 +748,9 @@ class PushService {
     _tokenRefreshSubscription ??=
         FirebaseMessaging.instance.onTokenRefresh.listen(
       (String token) async {
+            bookingProbe(
+              (p) => p.emit(TracePoint.tokenRefreshed, flag: token.isNotEmpty),
+            );
         if (token.isEmpty) {
           _notifDebug('token refresh empty token');
           return;

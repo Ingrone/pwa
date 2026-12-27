@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -79,6 +80,7 @@ class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
     }
     _restarting = true;
     try {
+      bookingProbe((p) => p.emit(TracePoint.restartRequested));
       _restarting = await restart!(next!);
     } catch (error) {
       _restarting = false;
@@ -103,9 +105,14 @@ class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
       final pending = await _updater.readNextPatch();
       current = active?.number ?? 0;
       next = pending?.number ?? 0;
+      bookingProbe((p) {
+        p.patch = current;
+        p.emit(TracePoint.patchRead, flag: restartRequired);
+      });
       debugPrint('ClientOTA active=$current next=$next foreground=$_visible');
       if (!localOnly) await _restartIfReady();
     } catch (_) {
+      bookingProbe((p) => p.emit(TracePoint.patchCheckFailed));
       // A patch service outage must not interrupt bookings or session state.
       failed = true;
     } finally {

@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -152,6 +153,7 @@ class AuthService {
   }
 
   logout() async {
+    bookingProbe((p) => p.emit(TracePoint.logout));
     AlertService().stopLoading(forceStop: true);
     final currentContext = Get.context;
     if (currentContext != null) {

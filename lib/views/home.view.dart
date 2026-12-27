@@ -83,6 +83,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
 
   @override
   void initState() {
+    bookingProbe((p) => p.emit(TracePoint.homeMounted));
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     homeViewModel.showMapLoadingIndicator
@@ -99,6 +100,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    bookingProbe((p) => p.lifecycle(state));
     if (state == AppLifecycleState.resumed) {
       BookingDiagnostics.instance.log(
         BookingEvent.appResumed,
@@ -999,6 +1001,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
               label: "Get a new driver now!",
               color: const Color(0xFF007BFF),
               onTap: () async {
+                bookingProbe(
+                  (p) =>
+                      p.emit(TracePoint.rebookTapped, order: vm.ongoingOrder),
+                );
                 vm.confirmAcceptedCancelRequestRebook();
               },
             );
@@ -2026,6 +2032,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    bookingProbe((p) => p.disposeHome());
     _homeMapInteractionDelayTimer?.cancel();
     _homeMapInteractionDelayTimer = null;
     homeViewModel.showMapLoadingIndicator
@@ -2044,6 +2051,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       onViewModelReady: (vm) => vm.initialise(),
       builder: (context, vm, child) {
         final frameOrder = vm.ongoingOrder;
+        bookingProbe(
+          (p) =>
+              p.loading(vm.showMapLoadingIndicator.value, vm.ongoingOrder?.id),
+        );
         _frames.observe(frameOrder, () => mounted && identical(vm.ongoingOrder, frameOrder));
         final mediaQuery = MediaQuery.of(context);
         vm.updateRouteBoundsTopInset(mediaQuery.padding.top);
@@ -3348,6 +3359,12 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                                                                       20,
                                                               child: Column(
                                                                 children: [
+                                                                if (bookingProbeEnabled)
+                                                                  ...traceBookingCard(
+                                                                    context,
+                                                                    vm.ongoingOrder,
+                                                                    () => mounted && identical(vm.ongoingOrder, frameOrder),
+                                                                  ),
                                                                   Expanded(
                                                                     child:
                                                                         Container(

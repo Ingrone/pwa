@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_diagnostics.dart';
 import 'package:flutter/material.dart';
 import 'package:pwa/widgets/button.widget.dart';
 
@@ -64,6 +65,12 @@ class ConnectionBannerService {
     if (type == ConnectionBannerType.restored) {
       _lastRestoredAt = now;
     }
+    bookingProbe((p) => p.emit(switch (type) {
+          ConnectionBannerType.connection => TracePoint.connectionBanner,
+          ConnectionBannerType.weakConnection => TracePoint.weakConnectionBanner,
+          ConnectionBannerType.server => TracePoint.serverBanner,
+          ConnectionBannerType.restored => TracePoint.restoredBanner,
+        }));
     _currentMessage = message;
     _banner.value = _ConnectionBannerState(
       message: message,

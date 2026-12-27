@@ -540,12 +540,16 @@ class HomeViewModel extends GMapViewModel {
     bool forceStop = false,
   }) async {
     if (_isRefreshingOngoingOrderFromSignal) {
+      bookingProbe(
+        (p) => p.emit(TracePoint.refreshQueued, order: ongoingOrder),
+      );
       _hasPendingSignalRefresh = true;
       _pendingSignalRefreshReason = reason;
       _pendingSignalRefreshForceStop =
           _pendingSignalRefreshForceStop || forceStop;
       return;
     }
+    bookingProbe((p) => p.emit(TracePoint.signalRefresh, order: ongoingOrder));
     _isRefreshingOngoingOrderFromSignal = true;
     try {
       await getOngoingOrder(
@@ -1050,6 +1054,13 @@ class HomeViewModel extends GMapViewModel {
       return;
     }
     if (ongoingOrder?.driverId != parsedDriverId) {
+      bookingProbe(
+        (p) => p.emit(
+          TracePoint.assignmentChanged,
+          order: ongoingOrder,
+          target: parsedDriverId,
+        ),
+      );
       ongoingOrder?.driverId = parsedDriverId;
       notifyListeners();
     }
@@ -1650,6 +1661,9 @@ class HomeViewModel extends GMapViewModel {
   }
 
   void applyPaymentMethodSelection(int nextPaymentId) {
+    bookingProbe(
+      (p) => p.emit(TracePoint.paymentSelected, order: ongoingOrder),
+    );
     if (isBool(AuthService.currentUser?.isProvider)) {
       syncProviderPaymentMode();
       notifyListeners();
@@ -2496,6 +2510,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   processNewOrder() async {
+    bookingProbe((p) => p.emit(TracePoint.bookTapped, order: ongoingOrder));
     if (!_validateErrandsNote() || !_promoReadyForBooking()) return;
     if (isErrandsBooking && _pendingBookingFareOverride != null) {
       _pendingBookingFareOverride = null;
@@ -2845,6 +2860,7 @@ class HomeViewModel extends GMapViewModel {
         final body = apiResponse.body;
         final orderData = body is Map ? body["order"] : null;
         final orderId = orderData is Map ? parseInt(orderData["id"], "id") : null;
+        bookingProbe((p) => p.emit(TracePoint.submittedOrder, id: orderId));
         if (isErrands && orderId != null) {
           _submittedErrandsNote = (orderId: orderId, note: errandsNote);
         }
@@ -3122,6 +3138,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   Future<void> processAcceptedCancelRequestRebook() async {
+    bookingProbe((p) => p.emit(TracePoint.rebookSearch, order: ongoingOrder));
     final latestRemainingRebookSeconds =
         _remainingRebookSecondsForOrder(ongoingOrder);
     if (!canCancelWithAcceptedRequest && latestRemainingRebookSeconds > 0) {
@@ -3361,6 +3378,9 @@ class HomeViewModel extends GMapViewModel {
   }
 
   stopAllListeners() {
+    bookingProbe(
+      (p) => p.emit(TracePoint.listenersStopped, order: ongoingOrder),
+    );
     _cancelDelayedSignalRefreshTimer();
     orderUpdateStream?.cancel();
     globalTimer?.cancel();
@@ -3436,6 +3456,9 @@ class HomeViewModel extends GMapViewModel {
   }
 
   startHandlingOngoingOrder({bool forceStop = false}) async {
+    bookingProbe(
+      (p) => p.emit(TracePoint.listenerRequested, order: ongoingOrder),
+    );
     final orderCode = ongoingOrder?.code?.trim() ?? "";
     if (orderCode.isEmpty) {
       return;
@@ -3496,6 +3519,7 @@ class HomeViewModel extends GMapViewModel {
               cached: event.metadata.isFromCache,
               pendingWrites: event.metadata.hasPendingWrites,
             );
+              bookingProbe((p) => p.snapshot(ongoingOrder, event.data()));
             final nextMarkupAmount =
                 parseDouble(event.data()?["markup_amount"], "markup_amount");
             final nextIncludesRideCover = parseBool(
@@ -3577,6 +3601,15 @@ class HomeViewModel extends GMapViewModel {
                         nextCancelRequestStatusValue.toLowerCase() == "null"
                     ? null
                     : nextCancelRequestStatusValue;
+              if (previousCancelRequestStatus != nextCancelRequestStatusValue) {
+                bookingProbe(
+                  (p) => p.emit(
+                    TracePoint.cancelChanged,
+                    order: ongoingOrder,
+                    signal: nextCancelRequestStatusValue,
+                  ),
+                );
+              }
             cancelRequestStatus = nextCancelRequestStatusValue;
             if (previousUserSeen != userSeen ||
                 previousDriverMessage != dvrMessage ||
@@ -3990,6 +4023,9 @@ class HomeViewModel extends GMapViewModel {
       final restoredCompletedReceipt = bookingId != 0 &&
           await _restoreCompletedReceiptOrderForCurrentBooking();
       if (restoredCompletedReceipt) {
+        bookingProbe(
+          (p) => p.emit(TracePoint.receiptRestored, order: ongoingOrder),
+        );
         cHeaders = null;
         notifyListeners();
         stopAllListeners();
@@ -4416,6 +4452,10 @@ class HomeViewModel extends GMapViewModel {
       return;
     }
 
+    bookingProbe((p) => p.emit(TracePoint.quickChat, order: ongoingOrder));
+    if (isCancellationRequest) {
+      bookingProbe((p) => p.emit(TracePoint.cancelChat, order: ongoingOrder));
+    }
     isSendingQuickChat = true;
     notifyListeners();
     try {
@@ -4461,6 +4501,10 @@ class HomeViewModel extends GMapViewModel {
       return;
     }
 
+    bookingProbe(
+      (p) =>
+          p.emit(TracePoint.cancelReply, order: ongoingOrder, signal: status),
+    );
     isUpdatingRequestCancellation = true;
     notifyListeners();
     try {
@@ -4469,6 +4513,13 @@ class HomeViewModel extends GMapViewModel {
           "cancel_request_status": status,
           "userSeen": true,
         },
+      );
+      bookingProbe(
+        (p) => p.emit(
+          TracePoint.cancelReplySent,
+          order: ongoingOrder,
+          signal: status,
+        ),
       );
       _acknowledgeHomeChatPreviewLocally();
 

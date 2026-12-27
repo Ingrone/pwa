@@ -8,6 +8,8 @@ import 'package:pwa/models/order.model.dart';
 import 'package:pwa/services/auth.service.dart';
 import 'package:pwa/utils/data.dart' show versionCode;
 
+part 'booking_probe.dart';
+
 enum BookingEvent {
   refreshRequested,
   refreshSkipped,
@@ -125,10 +127,12 @@ class BookingDiagnostics {
       Object? error,
       int? actor}) {
     try {
-      if (event == BookingEvent.bookingRemoved && (id ?? order?.id) == null)
-        return;
+      if (event == BookingEvent.bookingRemoved && (id ?? order?.id) == null) { return; }
       final user = identity();
       if (user == null || (actor != null && user != actor)) return;
+      if (bookingProbeEnabled && identical(this, BookingDiagnostics.instance)) {
+        bookingProbe((p) => p.observe(event, order, reason, request));
+      }
       final now = clock().toUtc();
       if (user != _actor) {
         _actor = user;
@@ -171,7 +175,7 @@ class BookingDiagnostics {
       final prior = _recent[event];
       if (prior != null &&
           prior.$1 == key &&
-          now.difference(prior.$2).inMilliseconds < 750) return;
+          now.difference(prior.$2).inMilliseconds < 750) { return; }
       _recent[event] = (key, now);
       final data = <String, dynamic>{
         'app': 'client',
@@ -243,16 +247,18 @@ class BookingFrameTrace {
         try {
           if (_last != key ||
               !stillCurrent() ||
-              key.$3 != AuthService.currentUser?.id) return;
+              key.$3 != AuthService.currentUser?.id) { return; }
           final log = BookingDiagnostics.instance;
           if (order?.id == null) {
+            bookingProbe((p) => p.card(null));
             if (_previous != null) {
               _lost = true;
               log.log(BookingEvent.homeEmpty, id: _previous);
             }
           } else {
-            if (_lost && _previous == order?.id)
+            if (_lost && _previous == order?.id) {
               log.log(BookingEvent.bookingRecovered, order: order);
+            }
             _lost = false;
             _previous = order?.id;
             log.log(BookingEvent.bookingDisplayed, order: order);

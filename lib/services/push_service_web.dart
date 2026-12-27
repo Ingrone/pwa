@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_diagnostics.dart';
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 
 import 'dart:async';
@@ -192,6 +193,7 @@ class PushService {
         'web foreground listener attaching existing=${_messageSubscription != null}');
     _messageSubscription ??= FirebaseMessaging.onMessage.listen(
       (RemoteMessage message) {
+      bookingProbe((p) => p.notification(TracePoint.pushForeground, message));
         _notifDebug(
           'web receive foreground messageId=${message.messageId} '
           'sentTime=${message.sentTime} data=${message.data}',
@@ -250,6 +252,9 @@ class PushService {
     _tokenRefreshSubscription ??=
         FirebaseMessaging.instance.onTokenRefresh.listen(
       (String token) async {
+            bookingProbe(
+              (p) => p.emit(TracePoint.tokenRefreshed, flag: token.isNotEmpty),
+            );
         if (token.isEmpty) {
           _notifDebug('web token refresh empty token');
           return;
@@ -276,8 +281,10 @@ class PushService {
     }
     try {
       await html.window.navigator.serviceWorker!.register(_serviceWorkerPath);
+      bookingProbe((p) => p.emit(TracePoint.workerRegistered));
       _notifDebug('web service worker registered path=$_serviceWorkerPath');
     } catch (e) {
+      bookingProbe((p) => p.emit(TracePoint.workerFailed));
       _notifDebug('web service worker register failed error=$e');
       // Service worker registration is best-effort only.
     }
