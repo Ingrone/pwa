@@ -109,6 +109,46 @@ void main() {
     expect(updates.status, 'Original release');
   });
 
+  test(
+      'defer an unsafe restart and retry after the trip without re-downloading',
+      () async {
+    var idle = false;
+    final attempts = <int>[];
+    final live = ClientUpdates(engine,
+        canRestart: () async => idle,
+        restart: (number) async {
+          attempts.add(number);
+          return true;
+        });
+    addTearDown(live.dispose);
+    engine.result = UpdateStatus.outdated;
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await live.check();
+    expect(live.restartRequired, isTrue);
+    expect(attempts, isEmpty);
+    idle = true;
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    expect(attempts, [2]);
+    expect(engine.downloads, 1);
+  });
+
+  test('backgrounding during the booking check prevents a restart', () async {
+    final check = Completer<bool>();
+    var attempts = 0;
+    final live = ClientUpdates(engine,
+        canRestart: () => check.future, restart: (_) async => ++attempts > 0);
+    addTearDown(live.dispose);
+    engine.result = UpdateStatus.outdated;
+    live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    final work = live.check();
+    await Future<void>.delayed(Duration.zero);
+    live.didChangeAppLifecycleState(AppLifecycleState.paused);
+    check.complete(true);
+    await work;
+    expect(attempts, 0);
+  });
+
   test('restart once after download in foreground', () async {
     final attempts = <int>[];
     final live = ClientUpdates(engine, restart: (number) async {

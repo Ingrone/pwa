@@ -155,16 +155,23 @@ class BookingProbe {
   int? _active, _pendingOrder, _refreshTrace, _lost;
   String? _lastStatus;
   int? _soundId, _currentTrace;
+  bool _loadingReported = false;
+  int? _loadingId;
   void loading(bool loading, int? id) {
-    if (!loading) {
+    if (!loading || id != _loadingId) {
+      _loadingId = id;
+      _loadingReported = false;
       _alarms.remove(TracePoint.loadingStuck)?.cancel();
-    } else if (!_alarms.containsKey(TracePoint.loadingStuck) && _foreground) {
+    }
+    if (!loading || _loadingReported) return;
+    if (!_alarms.containsKey(TracePoint.loadingStuck) && _foreground) {
       _watch(TracePoint.loadingStuck, 15, id);
     }
   }
 
   void disposeHome() {
     emit(TracePoint.homeDisposed);
+    _loadingReported = false;
     _card = null;
     for (final t in _alarms.values) {
       t.cancel();
@@ -244,6 +251,7 @@ class BookingProbe {
       }
       _alarms.clear();
       _operations.clear();
+      _loadingReported = false;
       _notifications.clear();
       _recent.clear();
       _codes.clear();
@@ -303,6 +311,11 @@ class BookingProbe {
     final remote = BookingDiagnostics._status(signal);
     final key = '$booking/$status/$remote/$target/$http/$flag/$request';
     final prior = _recent[event];
+    if (event == TracePoint.spotSignal &&
+        prior?.$1 == key &&
+        now.difference(prior!.$2).inSeconds < 30) {
+      return;
+    }
     if (!critical &&
         prior != null &&
         prior.$1 == key &&
@@ -316,7 +329,18 @@ class BookingProbe {
       _writes = 0;
     }
     // Independent of the original telemetry budget. Reserve space for incidents.
-    if (_writes >= (critical ? 36 : 26) || _pending >= (critical ? 8 : 6)) {
+    // Leave the last four critical slots for actual incidents and push
+    // delivery, even when routine critical events repeatedly fill the budget.
+    final incident = critical && const {
+      TracePoint.pushForeground, TracePoint.pushBackground,
+      TracePoint.nativeSoundFailed, TracePoint.soundFailed,
+      TracePoint.soundWithoutCard, TracePoint.assignmentWithoutCard,
+      TracePoint.activeClearedOnError, TracePoint.refreshStuck,
+      TracePoint.submitStuck, TracePoint.requestTimeout,
+      TracePoint.statusRegression, TracePoint.repeatedAccept,
+    }.contains(event);
+    if (_writes >= (incident ? 36 : critical ? 32 : 26) ||
+        _pending >= (incident ? 8 : critical ? 7 : 6)) {
       _dropped++;
       return;
     }
@@ -381,6 +405,7 @@ class BookingProbe {
             point == TracePoint.soundWithoutCard) {
           if (_card != null && (id == null || id == _card)) return;
         }
+        if (point == TracePoint.loadingStuck) _loadingReported = true;
         emit(point, id: id, request: request, critical: true);
       } catch (_) {}
     });
@@ -441,7 +466,8 @@ class BookingProbe {
     if (_expected == id) _expected = null;
   }
 
-  void notification(TracePoint point, dynamic message) {
+  int notification(TracePoint point, dynamic message, {bool? pending}) {
+    final trace = ++_operation;
     final data = message.data;
     final id = int.tryParse('${data["order_id"] ?? data["booking_id"]}');
     final String? key = message.messageId;
@@ -456,12 +482,16 @@ class BookingProbe {
     }
     emit(point,
         id: id,
+        request: trace,
+        flag: pending,
+        critical: pending == true,
         elapsed:
             sent == null ? null : sink.clock().difference(sent).inMilliseconds);
     if ('${data["is_chat"]}' == '1') {
       emit(_card == null ? TracePoint.chatNoCard : TracePoint.chatReceived,
           id: id);
     }
+    return trace;
   }
 
   // One bounded sample. A player state cannot prove speaker audibility.
@@ -516,7 +546,13 @@ class BookingProbe {
       _lastAccepted = id;
       _acceptedAt = now;
     }
-    emit(point, id: id, target: target, signal: signal, request: n);
+    emit(point,
+        id: id,
+        target: target,
+        signal: signal,
+        request: n,
+        critical:
+            point == TracePoint.submitStart || point == TracePoint.spotStart);
     if (point == TracePoint.currentRequest) _refreshTrace = null;
     return n;
   }
@@ -564,7 +600,9 @@ class BookingProbe {
         http: http,
         elapsed: elapsed,
         request: n,
-        critical: point != TracePoint.requestResult && !empty);
+        critical: op.$2 == TracePoint.submitStart ||
+            op.$2 == TracePoint.spotStart ||
+            (point != TracePoint.requestResult && !empty));
     if (current && n != _lastApi) {
       emit(TracePoint.lateResult, id: found, request: n, critical: true);
     }

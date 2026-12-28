@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_verification.dart';
 // ignore_for_file: depend_on_referenced_packages
 
 import 'package:pwa/services/booking_diagnostics.dart';
@@ -5180,6 +5181,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                   );
                 },
               ),
+              if (vm.bookingUnverified)
+                BookingVerificationBanner(onRetry: vm.retryBookingVerification)
+              else if (vm.isResolvingInitialOngoingOrder)
+                const BookingVerificationBanner(initial: true),
               if (AuthService.shouldUpgrade() &&
                   !AuthService.isUpgradeDismissed())
                 const UpgradeWidget(),

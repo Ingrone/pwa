@@ -76,6 +76,10 @@ class HttpService {
             headers: await getHeaders(),
           )
         : null;
+    // Bound the whole read, including connection setup. Never replay a write.
+    final cancel = url == Api.bookingCurrent ? CancelToken() : null;
+    final deadline = cancel == null ? null :
+        Timer(const Duration(seconds: 15), () => cancel.cancel('Booking read timed out'));
     final requestStartedAt = DateTime.now();
     _logRequestStart("GET", uri, requestStartedAt);
     final bannerSchedule = _startRequestBannerSchedule(
@@ -88,6 +92,7 @@ class HttpService {
       return _handleResponse(
         await dio.get(
           uri,
+          cancelToken: cancel,
           options: options,
           queryParameters: queryParameters,
         ),
@@ -99,6 +104,7 @@ class HttpService {
         requestStartedAt: requestStartedAt,
       );
     } finally {
+      deadline?.cancel();
       bannerSchedule.cancel();
     }
   }

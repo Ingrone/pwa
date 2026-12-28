@@ -80,7 +80,10 @@ class TaxiRequest extends HttpService {
       ),
     );
     final apiResponse = ApiResponse.fromResponse(apiResult);
-    if (!apiResponse.allGood) {
+    final body = apiResponse.body;
+    final emptyLegacy = apiResponse.code == 500 && body is Map &&
+        body.length == 1 && body.containsKey('order') && body['order'] == null;
+    if (!apiResponse.allGood && !emptyLegacy) {
       BookingDiagnostics.instance.log(
         BookingEvent.apiError,
         http: apiResult.statusCode,
@@ -88,7 +91,6 @@ class TaxiRequest extends HttpService {
         reason: BookingReason.request,
       );
     }
-    final body = apiResponse.body;
     if (body is Map<String, dynamic> && body.containsKey("order")) {
       final orderData = body["order"];
       if (apiResponse.allGood) {

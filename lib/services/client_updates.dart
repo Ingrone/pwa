@@ -1,3 +1,4 @@
+import 'package:pwa/view_models/home.vm.dart' show HomeViewModel;
 import 'package:pwa/services/booking_diagnostics.dart';
 import 'dart:async';
 
@@ -7,14 +8,16 @@ import 'package:flutter/widgets.dart';
 import 'package:shorebird_code_push/shorebird_code_push.dart';
 
 class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
-  ClientUpdates(this._updater, {this.restart});
+  ClientUpdates(this._updater, {this.restart, this.canRestart});
 
   final Future<bool> Function(int)? restart;
+  final Future<bool> Function()? canRestart;
   bool _restarting = false;
   bool _visible = false;
   static const _channel = MethodChannel('com.ppctoda.customer/ota');
 
   static final instance = ClientUpdates(ShorebirdUpdater(),
+      canRestart: HomeViewModel.safeToRestart,
       restart: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
           ? (patch) async =>
               await _channel.invokeMethod<bool>('restart', patch) ?? false
@@ -80,6 +83,11 @@ class ClientUpdates extends ChangeNotifier with WidgetsBindingObserver {
     }
     _restarting = true;
     try {
+      final guard = canRestart;
+      if (guard != null && (!await guard() || _disposed || !_visible)) {
+        _restarting = false;
+        return;
+      }
       bookingProbe((p) => p.emit(TracePoint.restartRequested));
       _restarting = await restart!(next!);
     } catch (error) {

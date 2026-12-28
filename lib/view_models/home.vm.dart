@@ -1,3 +1,5 @@
+import 'package:pwa/services/connection_banner.service.dart';
+import 'package:pwa/services/booking_verification.dart';
 // ignore_for_file: depend_on_referenced_packages
 
 import 'package:pwa/services/booking_diagnostics.dart';
@@ -36,6 +38,65 @@ import 'package:pwa/models/api_response.model.dart';
 import 'package:pwa/requests/settings.request.dart';
 
 class HomeViewModel extends GMapViewModel {
+  // Do not interrupt startup, an active booking or a submission. Check
+  // again after the read because a new assignment can arrive in flight.
+  static Future<bool> safeToRestart() async {
+    final vm = _activeHome;
+    final actor = AuthService.currentUser?.id;
+    final token = AuthService.bearerToken;
+    if (vm == null || actor == null || token == null || token.isEmpty) {
+      return false;
+    }
+    bool idle() => identical(vm, _activeHome) &&
+        actor == AuthService.currentUser?.id && token == AuthService.bearerToken &&
+        vm._homeReady && !vm.disposed && !vm.bookingActionsPaused &&
+        vm.ongoingOrder == null && !vm.isResolvingInitialOngoingOrder && vm._submittingBookingFare == null &&
+        dropoffAddress == null && vm._submittedBookingFare == null;
+    if (!idle()) return false;
+    try {
+      final order = await vm.taxiRequest.ongoingOrderRequest()
+          .timeout(const Duration(seconds: 5));
+      return order == null && idle();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  final _verification = BookingVerification();
+  static HomeViewModel? _activeHome;
+  bool _homeReady = false;
+  bool get bookingUnverified => _verification.pending;
+
+  int _currentReads = 0;
+
+  void retryBookingVerification() {
+    if (!_homeReady || disposed || _currentReads > 0 || !bookingUnverified) return;
+    unawaited(_verification.retryNow());
+  }
+
+  void _onConnectionChange() {
+    if (!_homeReady || disposed) return;
+    if (ConnectionBannerService.connectionLost.value) {
+      if (ongoingOrder != null) requireBookingVerification();
+    } else {
+      retryBookingVerification();
+    }
+  }
+
+  void requireBookingVerification() {
+    if (disposed) return;
+    final actor = AuthService.currentUser?.id;
+    final changed = !bookingUnverified;
+    _verification.require(
+      active: () => _homeReady && !disposed && actor != null &&
+          actor == AuthService.currentUser?.id,
+      refresh: () async { await getOngoingOrder(); },
+    );
+    if (changed) notifyListeners();
+  }
+
+  bool get bookingActionsPaused => isResolvingInitialOngoingOrder || bookingUnverified || disposed;
+
   final ErrandsChatService _errandsChat;
 
   HomeViewModel({ErrandsChatService? errandsChat})
@@ -123,7 +184,6 @@ class HomeViewModel extends GMapViewModel {
   String? _activeOrderStreamCode;
   String? _lastProcessedOrderSnapshotKey;
   String? _lastProcessedOrderSyncedAtKey;
-  String? _latestFirestoreDriverId;
   String? _latestFirestoreStatus;
   String? _latestFirestoreCancelRequestStatus;
   bool? _latestFirestoreUserSeen;
@@ -671,8 +731,17 @@ class HomeViewModel extends GMapViewModel {
     final orderId = bookingId;
     if (orderId == 0) return false;
 
+    final previous = ongoingOrder;
+    final version = _refreshVersion;
+    final actor = AuthService.currentUser?.id;
     final receipt = await _fetchCompletedReceipt(orderId);
-    if (bookingId != orderId) return false;
+    if (disposed ||
+        version != _refreshVersion ||
+        actor != AuthService.currentUser?.id ||
+        !identical(previous, ongoingOrder) ||
+        bookingId != orderId) {
+      return false;
+    }
 
     if (receipt != null) {
       ongoingOrder = receipt;
@@ -1049,6 +1118,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   Future<void> _applyDriverAssignmentFromFirestore(String nextDriverId) async {
+    final originalOrder = ongoingOrder;
     final parsedDriverId = int.tryParse(nextDriverId);
     if (parsedDriverId == null || ongoingOrder == null) {
       return;
@@ -1072,11 +1142,11 @@ class HomeViewModel extends GMapViewModel {
 
     try {
       final driver = await taxiRequest.getDriverInfo(parsedDriverId);
-      final latestFirestoreDriverId = (_latestFirestoreDriverId ?? "").trim();
+      if (disposed || !identical(originalOrder, ongoingOrder)) return;
       final currentOrderCode = (ongoingOrder?.code ?? "").trim();
       if (ongoingOrder == null ||
           currentOrderCode.isEmpty ||
-          latestFirestoreDriverId != nextDriverId) {
+          ongoingOrder?.driverId != parsedDriverId || driver.id != parsedDriverId) {
         return;
       }
       ongoingOrder?.driver = driver;
@@ -1085,53 +1155,6 @@ class HomeViewModel extends GMapViewModel {
       driverPositionRotation = 0;
       notifyListeners();
     } catch (_) {}
-  }
-
-  Future<void> _reconcileOrderWithLatestFirestoreState({
-    required String nextOrderCode,
-    bool preferBackendStatus = false,
-  }) async {
-    if (ongoingOrder == null) {
-      return;
-    }
-
-    final currentCode = (ongoingOrder?.code ?? "").trim();
-    if (currentCode.isEmpty || currentCode != nextOrderCode) {
-      return;
-    }
-
-    final firestoreStatus = _normalizeOrderStatus(_latestFirestoreStatus);
-    final firestoreDriverId = (_latestFirestoreDriverId ?? "").trim();
-    final currentDriverId =
-        "${ongoingOrder?.driverId ?? ongoingOrder?.driver?.id ?? ""}".trim();
-    final hasFirestoreDriverAssignmentChange = firestoreDriverId.isNotEmpty &&
-        firestoreDriverId.toLowerCase() != "null" &&
-        firestoreDriverId != currentDriverId;
-    if (_isMeaningfulOrderStatus(firestoreStatus)) {
-      final currentStatus = _normalizeOrderStatus(ongoingOrder?.status);
-      final shouldIgnoreStatusRegression =
-          _shouldIgnoreFirestoreStatusRegression(
-        currentStatus: currentStatus,
-        nextStatus: firestoreStatus,
-        allowRegression: hasFirestoreDriverAssignmentChange,
-      );
-      final shouldApplyFirestoreTerminalStatus =
-          firestoreStatus == "cancelled" || firestoreStatus == "failed";
-      if (_isCancelledStatusMismatch(
-        currentStatus: currentStatus,
-        firestoreStatus: firestoreStatus,
-      )) {
-      } else if (preferBackendStatus && !shouldApplyFirestoreTerminalStatus) {
-      } else if (shouldIgnoreStatusRegression) {
-      } else {
-        ongoingOrder?.status = firestoreStatus;
-      }
-    }
-    if (firestoreDriverId.isNotEmpty &&
-        firestoreDriverId.toLowerCase() != "null" &&
-        firestoreDriverId != currentDriverId) {
-      await _applyDriverAssignmentFromFirestore(firestoreDriverId);
-    }
   }
 
   void _reapplyPendingDriverDistantBookingFareOverride() {
@@ -1244,7 +1267,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   bool get isOngoingOrderStatusUncertain {
-    if (isResolvingInitialOngoingOrder) {
+    if (bookingUnverified || isResolvingInitialOngoingOrder) {
       return true;
     }
     if (ongoingOrder == null) {
@@ -1280,6 +1303,10 @@ class HomeViewModel extends GMapViewModel {
     if (!AuthService.isLoggedIn()) {
       return;
     }
+    if (isResolvingInitialOngoingOrder && _initialOngoingOrderFuture != null) {
+      await _initialOngoingOrderFuture;
+      return;
+    }
     final hasOngoingOrder = ongoingOrder != null;
     if (forceRefresh ||
         (!hasOngoingOrder && _initialOngoingOrderFuture != null)) {
@@ -1307,6 +1334,11 @@ class HomeViewModel extends GMapViewModel {
   }
 
   initialise() async {
+    _activeHome = this;
+    if (!_homeReady) {
+      ConnectionBannerService.connectionLost.addListener(_onConnectionChange);
+      _homeReady = true;
+    }
     notifyListeners();
     if (AuthService.isLoggedIn()) {
       if (ongoingOrder == null) {
@@ -2228,6 +2260,8 @@ class HomeViewModel extends GMapViewModel {
     }
   }
 
+  int _refreshVersion = 0;
+
   getOngoingOrder({
     bool refresh = false,
     bool showSnack = false,
@@ -2245,6 +2279,13 @@ class HomeViewModel extends GMapViewModel {
     );
 
     final previousOrder = ongoingOrder;
+    final version = ++_refreshVersion;
+    bool superseded(Order? expected) {
+      if (!disposed && version == _refreshVersion && actor == AuthService.currentUser?.id &&
+          identical(expected, ongoingOrder)) { return false; }
+      bookingProbe((p) => p.emit(TracePoint.lateResult, order: expected, flag: true));
+      return true;
+    }
     setBusyForObject(previousOrder, true);
     if (refresh) {
       lastStatus = null;
@@ -2268,6 +2309,7 @@ class HomeViewModel extends GMapViewModel {
         if (await _restoreCompletedReceiptOrderForCurrentBooking(
           requireFresh: true,
         )) {
+          _verification.reset();
           cHeaders = null;
           stopAllListeners();
           unawaited(_refreshBackendPartnerMarkup());
@@ -2275,7 +2317,41 @@ class HomeViewModel extends GMapViewModel {
         }
         return;
       }
-      final fetchedOngoingOrder = await taxiRequest.ongoingOrderRequest();
+      _currentReads++;
+      final Order? fetchedOngoingOrder;
+      try {
+        fetchedOngoingOrder = await taxiRequest.ongoingOrderRequest();
+      } finally {
+        _currentReads--;
+      }
+      if (superseded(previousOrder)) return;
+      final liveStatus = _normalizeOrderStatus(previousOrder?.status);
+      final liveDriver = previousOrder?.driverId ?? previousOrder?.driver?.id;
+      final fetchedDriver = fetchedOngoingOrder?.driverId ?? fetchedOngoingOrder?.driver?.id;
+      if (previousOrder != null &&
+          (previousOrderStatus != liveStatus || previousDriverId != liveDriver) &&
+          (fetchedOngoingOrder == null ||
+           (previousOrder.id == fetchedOngoingOrder.id &&
+            ((liveDriver != previousDriverId && fetchedDriver != liveDriver) ||
+             (liveDriver == fetchedDriver &&
+              _statusProgressRank(fetchedOngoingOrder.status) < _statusProgressRank(liveStatus)))))) {
+        bookingProbe((p) => p.emit(TracePoint.lateResult, order: fetchedOngoingOrder, flag: true));
+        requireBookingVerification();
+        return;
+      }
+      if (fetchedOngoingOrder != null && previousOrder?.id == fetchedOngoingOrder.id &&
+          liveDriver == fetchedDriver && _verification.holdRegression(
+            bookingId: fetchedOngoingOrder.id, driverId: liveDriver,
+            currentRank: _statusProgressRank(liveStatus),
+            receivedRank: _statusProgressRank(fetchedOngoingOrder.status))) {
+        requireBookingVerification();
+        return;
+      }
+      if (fetchedOngoingOrder != null && !_isMeaningfulOrderStatus(fetchedOngoingOrder.status)) {
+        requireBookingVerification();
+        return;
+      }
+      _verification.reset();
       BookingDiagnostics.instance.log(
         BookingEvent.apiResponse,
         order: fetchedOngoingOrder,
@@ -2299,6 +2375,7 @@ class HomeViewModel extends GMapViewModel {
         if (shouldRestoreCompletedReceipt) {
           final restored =
               await _restoreCompletedReceiptOrderForCurrentBooking();
+          if (superseded(restored ? ongoingOrder : previousOrder)) return;
           if (restored) {
             await loadUIByOngoingOrderStatus(forceStop: forceStop);
             return;
@@ -2363,11 +2440,8 @@ class HomeViewModel extends GMapViewModel {
       final nextOrderCode = ongoingOrder?.code?.trim() ?? "";
       final isSameOngoingOrder =
           nextOrderCode.isNotEmpty && nextOrderCode == previousOrderCode;
-      await _reconcileOrderWithLatestFirestoreState(
-        nextOrderCode: nextOrderCode,
-        preferBackendStatus: true,
-      );
       final shouldKeepFresherFirestoreStatus =
+          isSameOngoingOrder && previousDriverId == fetchedDriver &&
           _shouldKeepFresherFirestoreStatusOverFetchedBackend(
         fetchedBackendStatus: fetchedBackendStatus,
         refresh: refresh,
@@ -2429,6 +2503,7 @@ class HomeViewModel extends GMapViewModel {
           notifyListeners();
         }
         await startHandlingOngoingOrder(forceStop: forceStop);
+        if (superseded(fetchedOngoingOrder)) return;
         if (hasDriverChanged) {
           await _resetAndRedrawMapForDriverChange(forceStop: forceStop);
         } else {
@@ -2445,7 +2520,12 @@ class HomeViewModel extends GMapViewModel {
         actor: actor,
         error: error,
       );
-      if (!hadExistingOngoingOrder) {
+      if (superseded(previousOrder)) return;
+      if (actor != null || hadExistingOngoingOrder) requireBookingVerification();
+      if (hadExistingOngoingOrder) {
+        bookingProbe((p) => p.emit(TracePoint.statusResolved, order: previousOrder,
+            flag: true, request: trace, critical: true));
+      } else {
         BookingDiagnostics.instance.log(
           BookingEvent.bookingRemoved,
           order: ongoingOrder ?? beforeRefresh,
@@ -2510,6 +2590,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   processNewOrder() async {
+    if (bookingActionsPaused) return;
     bookingProbe((p) => p.emit(TracePoint.bookTapped, order: ongoingOrder));
     if (!_validateErrandsNote() || !_promoReadyForBooking()) return;
     if (isErrandsBooking && _pendingBookingFareOverride != null) {
@@ -2722,7 +2803,7 @@ class HomeViewModel extends GMapViewModel {
   placeNewOrder({
     bool manageLoading = true,
   }) async {
-    if (_submittingBookingFare != null || !_validateErrandsNote() ||
+    if (bookingActionsPaused || _submittingBookingFare != null || !_validateErrandsNote() ||
         !_promoReadyForBooking() || !_validateBookingPayment()) {
       return;
     }
@@ -2904,6 +2985,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   cancelOrder() {
+    if (bookingActionsPaused || ongoingOrder == null) return;
     int remainingRebookSeconds() {
       return _remainingRebookSecondsForOrder(ongoingOrder);
     }
@@ -3138,6 +3220,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   Future<void> processAcceptedCancelRequestRebook() async {
+    if (bookingActionsPaused || ongoingOrder == null) return;
     bookingProbe((p) => p.emit(TracePoint.rebookSearch, order: ongoingOrder));
     final latestRemainingRebookSeconds =
         _remainingRebookSecondsForOrder(ongoingOrder);
@@ -3149,8 +3232,10 @@ class HomeViewModel extends GMapViewModel {
     Get.until((route) => route.isFirst);
     try {
       AlertService().showLoading();
+      final originalId = ongoingOrder?.id;
       await _findAvailableDriverForRebook();
       AlertService().stopLoading(forceStop: true);
+      if (bookingActionsPaused || ongoingOrder?.id != originalId) return;
       if (availableDriver?.driver != null && availableDriver!.kmDistance != 0) {
         if ((availableDriver?.pickupKm ?? 0.0) <= _driverSearchPickupKmLimit) {
           await _placeRebookOrder();
@@ -3186,6 +3271,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   Future<void> processAcceptedCancelRequestCancel() async {
+    if (bookingActionsPaused || ongoingOrder == null) return;
     final latestRemainingCancelSeconds =
         _remainingCancelSecondsForOrder(ongoingOrder);
     if (!canCancelWithAcceptedRequest && latestRemainingCancelSeconds > 0) {
@@ -3210,6 +3296,10 @@ class HomeViewModel extends GMapViewModel {
         reason: "initiated by passenger",
         rebook: false,
       );
+      if (disposed || ongoingOrder?.code?.trim() != orderCode) {
+        AlertService().stopLoading(forceStop: true);
+        return;
+      }
       if (apiResponse.allGood) {
         AlertService().stopLoading(forceStop: true);
         if (orderCode != null && orderCode.isNotEmpty) {
@@ -3219,13 +3309,10 @@ class HomeViewModel extends GMapViewModel {
           notifyListeners();
         }
       } else {
-        if (apiResponse.message.contains("cancel")) {
-          clearGMapDetails();
-        } else {
-          throw apiResponse.message;
-        }
+        throw apiResponse.message;
       }
     } catch (e) {
+      requireBookingVerification();
       if (!isChatViewOpen) {
         Get.until((route) => route.isFirst);
       }
@@ -3234,6 +3321,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   void confirmAcceptedCancelRequestCancel() {
+    if (bookingActionsPaused || ongoingOrder == null) return;
     AlertService().showAppAlert(
       asset: AppLotties.confirm,
       title: "Are you sure?",
@@ -3253,6 +3341,7 @@ class HomeViewModel extends GMapViewModel {
   }
 
   void confirmAcceptedCancelRequestRebook() {
+    if (bookingActionsPaused || ongoingOrder == null) return;
     AlertService().showAppAlert(
       asset: AppLotties.confirm,
       title: "Are you sure?",
@@ -3291,13 +3380,19 @@ class HomeViewModel extends GMapViewModel {
   }
 
   Future<void> _placeRebookOrder() async {
+    if (bookingActionsPaused || ongoingOrder == null) return;
     notifyListeners();
     try {
+      final originalId = ongoingOrder?.id;
       ApiResponse apiResponse = await taxiRequest.passOrderRequest(
         reason: "rebook",
         id: ongoingOrder!.id!,
         targetDriverId: availableDriver!.driver!.id!,
       );
+      if (disposed || ongoingOrder?.id != originalId) {
+        AlertService().stopLoading(forceStop: true);
+        return;
+      }
       if (!apiResponse.allGood) {
         throw apiResponse.message;
       }
@@ -3344,6 +3439,7 @@ class HomeViewModel extends GMapViewModel {
       }
       AlertService().stopLoading(forceStop: true);
     } catch (e) {
+      requireBookingVerification();
       _pendingStatusFareVisualOverride = null;
       _pendingOngoingOrderFareOverride = null;
       notifyListeners();
@@ -3392,7 +3488,6 @@ class HomeViewModel extends GMapViewModel {
     _activeOrderStreamCode = null;
     _lastProcessedOrderSnapshotKey = null;
     _lastProcessedOrderSyncedAtKey = null;
-    _latestFirestoreDriverId = null;
     _latestFirestoreStatus = null;
     _latestFirestoreCancelRequestStatus = null;
     _latestFirestoreUserSeen = null;
@@ -3436,7 +3531,6 @@ class HomeViewModel extends GMapViewModel {
     lastStatus = null;
     cancelRequestStatus = "";
     dvrMessage = null;
-    _latestFirestoreDriverId = null;
     _latestFirestoreStatus = null;
     _latestFirestoreCancelRequestStatus = null;
     _latestFirestoreUserSeen = null;
@@ -3630,11 +3724,17 @@ class HomeViewModel extends GMapViewModel {
             if (hasMeaningfulNextStatus && !shouldIgnoreStatusRegression) {
               _latestFirestoreStatus = nextStatus;
             }
-            _latestFirestoreDriverId = nextDriverId;
+            if (hasDriverAssignmentChange || nextStatus == 'failed') {
+              requireBookingVerification();
+              await _refreshOngoingOrderFromSignal(
+                reason: 'driver_assignment_change', forceStop: forceStop);
+              return;
+            }
             if (ongoingOrder?.code == orderCode) {
               _sendAssignedErrandsNote(int.tryParse(nextDriverId));
             }
             if (ongoingOrder != null &&
+                !shouldIgnoreStatusRegression &&
                 hasMeaningfulNextStatus &&
                 nextStatus != "cancelled" &&
                 nextStatus != "failed" &&
@@ -3651,6 +3751,7 @@ class HomeViewModel extends GMapViewModel {
                       currentStatus != "failed" &&
                       !isCompletedReceiptStatus(currentStatus);
               if (shouldConfirmCancelledWithBackend) {
+                requireBookingVerification();
                 await _refreshOngoingOrderFromSignal(
                   reason: "firestore_cancelled_confirmation",
                   forceStop: forceStop,
@@ -4349,6 +4450,10 @@ class HomeViewModel extends GMapViewModel {
 
   @override
   void dispose() {
+    ConnectionBannerService.connectionLost.removeListener(_onConnectionChange);
+    if (identical(_activeHome, this)) _activeHome = null;
+    _homeReady = false;
+    _verification.reset();
     loadBalanceNotifier.removeListener(_onBalanceChanged);
     _cancelDelayedSignalRefreshTimer();
     globalTimer?.cancel();
@@ -4443,7 +4548,7 @@ class HomeViewModel extends GMapViewModel {
     }
     final isCancellationRequest =
         isRequestCancellation || isRequestCancellationMessage(trimmedMessage);
-    if (isCancellationRequest && hasAcceptedCancelRequest) {
+    if (isCancellationRequest && (bookingActionsPaused || hasAcceptedCancelRequest)) {
       return;
     }
 
@@ -4497,6 +4602,7 @@ class HomeViewModel extends GMapViewModel {
     String status, {
     bool openChatAfter = false,
   }) async {
+    if (bookingActionsPaused) return;
     if (ongoingOrder == null || isUpdatingRequestCancellation) {
       return;
     }

@@ -20,6 +20,7 @@ class _ConnectionBannerState {
 }
 
 class ConnectionBannerService {
+  static final connectionLost = ValueNotifier<bool>(false);
   static DateTime? _lastShownAt;
   static DateTime? _lastRestoredAt;
   static String? _currentMessage;
@@ -71,6 +72,11 @@ class ConnectionBannerService {
           ConnectionBannerType.server => TracePoint.serverBanner,
           ConnectionBannerType.restored => TracePoint.restoredBanner,
         }));
+    if (type == ConnectionBannerType.connection) {
+      connectionLost.value = true;
+    } else if (type == ConnectionBannerType.restored) {
+      connectionLost.value = false;
+    }
     _currentMessage = message;
     _banner.value = _ConnectionBannerState(
       message: message,

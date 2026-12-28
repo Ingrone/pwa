@@ -87,6 +87,20 @@ void main() {
     await tester.pump(const Duration(seconds: 20));
     expect(events(), isNot(contains('submitStuck')));
   });
+  testWidgets('critical delivery evidence survives routine event saturation', (t) async {
+    for (int i=1;i<=40;i++){
+      p.emit(TracePoint.cardBuilt,id:i,critical:true);
+      await t.pump();
+    }
+    expect(rows.length,32);
+    for (int i=1;i<=6;i++){
+      p.emit(TracePoint.pushBackground,id:i,critical:true);
+      await t.pump();
+    }
+    expect(rows.length,36);
+    expect(rows.last['event'],'pushBackground');
+    expect(rows.last['dropped'],8);
+  });
   testWidgets('blocked writes bounded independently of v1', (tester) async {
     final done = Completer<void>();
     int writes = 0;

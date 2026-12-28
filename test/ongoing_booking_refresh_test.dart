@@ -62,7 +62,11 @@ class _BookingSubmissionRequest extends TaxiRequest {
   }
 
   @override
-  Future<Order?> ongoingOrderRequest() async => delayedOrder?.future ?? currentOrder;
+  Future<Order?> ongoingOrderRequest() async {
+    reads++;
+    return delayedOrder?.future ?? currentOrder;
+  }
+  int reads = 0;
 }
 
 class _BookingFareHomeViewModel extends HomeViewModel {
@@ -83,6 +87,53 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   setUp(() => bookingId = 0);
+  test('map and Home share the same startup booking check',() async {
+    final saved=AuthService.currentUser;
+    AuthService.currentUser=User(id:7,name:'Fixture');
+    addTearDown(()=>AuthService.currentUser=saved);
+    final api=_BookingSubmissionRequest()..delayedOrder=Completer<Order?>();
+    final vm=_BookingFareHomeViewModel()..taxiRequest=api;
+    final a=vm.ensureInitialOngoingOrderLoaded();
+    final b=vm.ensureInitialOngoingOrderLoaded();
+    expect(vm.bookingActionsPaused,isTrue);
+    expect(api.reads,1);
+    api.delayedOrder!.complete(Order(id:92,code:'abc',status:'preparing'));
+    await Future.wait([a,b]);
+    expect(vm.ongoingOrder?.id,92);
+    expect(vm.bookingActionsPaused,isFalse);
+    expect(api.reads,1);
+  });
+
+  test('failed current order read pauses cancellation and rebooking until verified', () async {
+    final vm = _BookingFareHomeViewModel()
+      ..ongoingOrder = Order(id:42,code:'test',status:'pending')
+      ..taxiRequest = _CurrentOrderRequest(503, {'message':'offline'});
+    await vm.getOngoingOrder();
+    expect(vm.bookingActionsPaused, isTrue);
+    await vm.processAcceptedCancelRequestCancel();
+    await vm.processAcceptedCancelRequestRebook();
+    expect(vm.ongoingOrder?.id, 42);
+    vm.taxiRequest = _CurrentOrderRequest(200, {'order':null});
+    await vm.getOngoingOrder();
+    expect(vm.bookingActionsPaused, isFalse);
+  });
+  for (final error in [true, false]) {
+    test('late refresh cannot remove a newly arrived order (error=$error)', () async {
+      final delayed = Completer<Order?>();
+      final vm = _BookingFareHomeViewModel()
+        ..taxiRequest = (_BookingSubmissionRequest()..delayedOrder = delayed);
+      final pending = vm.getOngoingOrder();
+      final newer = Order(id: 23, code: 'new', status: 'pending');
+      vm.ongoingOrder = newer;
+      if (error) {
+        delayed.completeError(StateError('offline'));
+      } else {
+        delayed.complete(null);
+      }
+      await pending;
+      expect(vm.ongoingOrder, same(newer));
+    });
+  }
 
   test('restored ongoing errands show the note until the trip ends', () async {
     final vm = _BookingFareHomeViewModel()
