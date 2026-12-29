@@ -1,3 +1,4 @@
+import 'package:pwa/services/booking_chat_hint.dart';
 import 'package:pwa/services/connection_banner.service.dart';
 import 'package:pwa/services/booking_verification.dart';
 // ignore_for_file: depend_on_referenced_packages
@@ -61,6 +62,36 @@ class HomeViewModel extends GMapViewModel {
       return false;
     }
   }
+
+
+  final _chatRecovery = ChatRecovery();
+
+  bool get _canRecoverChat =>
+      _homeReady && !disposed && identical(this, _activeHome) &&
+      !bookingUnverified && ongoingOrder == null &&
+      !_isShowingTerminalOrderDialog && !_isHandlingCancelledOrderTransition &&
+      !isResolvingInitialOngoingOrder && _submittingBookingFare == null && _submittedBookingFare == null;
+
+  static Future<void> recoverBookingChat(Map data) async {
+    final vm = _activeHome;
+    final actor = AuthService.currentUser?.id;
+    final token = AuthService.bearerToken;
+    if (vm == null || actor == null || token == null || token.isEmpty ||
+        !vm._canRecoverChat) { return; }
+    final hint = BookingChatHint.parse(data);
+    if (hint == null) return;
+    await vm._chatRecovery.run(() async {
+      // Give an existing assignment listener or resume read the first chance.
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (!vm._canRecoverChat || actor != AuthService.currentUser?.id ||
+          token != AuthService.bearerToken || vm._chatReadBusy ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) { return; }
+      bookingProbe((p) => p.emit(TracePoint.signalRefresh, id: hint.id, flag: true));
+      await vm.getOngoingOrder(chatHint: hint);
+    });
+  }
+
+  bool get _chatReadBusy => _currentReads > 0 || _isRefreshingOngoingOrderFromSignal;
 
   final _verification = BookingVerification();
   static HomeViewModel? _activeHome;
@@ -209,6 +240,7 @@ class HomeViewModel extends GMapViewModel {
   ({int orderId, double amount})? _submittedBookingFare;
   double? _pendingOngoingOrderFareOverride;
   String? _activeOrderStreamCode;
+  int _orderStreamVersion = 0;
   String? _lastProcessedOrderSnapshotKey;
   String? _lastProcessedOrderSyncedAtKey;
   String? _latestFirestoreStatus;
@@ -2290,11 +2322,14 @@ class HomeViewModel extends GMapViewModel {
   int _refreshVersion = 0;
 
   getOngoingOrder({
+    BookingChatHint? chatHint,
     bool refresh = false,
     bool showSnack = false,
     bool forceStop = false,
     String? signalReason,
   }) async {
+    if (chatHint != null && (!_canRecoverChat || _chatReadBusy)) return;
+    final chatToken = chatHint == null ? null : AuthService.bearerToken;
     final trace = BookingDiagnostics.instance.nextRequest();
     final actor = AuthService.currentUser?.id;
     final beforeRefresh = ongoingOrder;
@@ -2313,7 +2348,7 @@ class HomeViewModel extends GMapViewModel {
       bookingProbe((p) => p.emit(TracePoint.lateResult, order: expected, flag: true));
       return true;
     }
-    setBusyForObject(previousOrder, true);
+    if (chatHint == null) setBusyForObject(previousOrder, true);
     if (refresh) {
       lastStatus = null;
       notifyListeners();
@@ -2352,6 +2387,13 @@ class HomeViewModel extends GMapViewModel {
         _currentReads--;
       }
       if (superseded(previousOrder)) return;
+      if (chatHint != null && (!_canRecoverChat || chatToken != AuthService.bearerToken ||
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          fetchedOngoingOrder == null || fetchedOngoingOrder.taxiOrder == null || actor == null ||
+          (fetchedOngoingOrder.userId ?? fetchedOngoingOrder.user?.id) != actor ||
+          (fetchedOngoingOrder.user?.id ?? actor) != actor ||
+          !chatHint.matches(fetchedOngoingOrder.id, fetchedOngoingOrder.code,
+              _statusProgressRank(fetchedOngoingOrder.status)))) { return; }
       final liveStatus = _normalizeOrderStatus(previousOrder?.status);
       final liveDriver = previousOrder?.driverId ?? previousOrder?.driver?.id;
       final fetchedDriver = fetchedOngoingOrder?.driverId ?? fetchedOngoingOrder?.driver?.id;
@@ -2548,6 +2590,7 @@ class HomeViewModel extends GMapViewModel {
         error: error,
       );
       if (superseded(previousOrder)) return;
+      if (chatHint != null && !hadExistingOngoingOrder) return;
       if (actor != null || hadExistingOngoingOrder) requireBookingVerification();
       if (hadExistingOngoingOrder) {
         bookingProbe((p) => p.emit(TracePoint.statusResolved, order: previousOrder,
@@ -2565,7 +2608,7 @@ class HomeViewModel extends GMapViewModel {
       }
       return;
     } finally {
-      setBusyForObject(previousOrder, false);
+      if (chatHint == null) setBusyForObject(previousOrder, false);
     }
     notifyListeners();
     if (ongoingOrder == null) {
@@ -3505,6 +3548,7 @@ class HomeViewModel extends GMapViewModel {
       (p) => p.emit(TracePoint.listenersStopped, order: ongoingOrder),
     );
     _cancelDelayedSignalRefreshTimer();
+    _orderStreamVersion++;
     orderUpdateStream?.cancel();
     globalTimer?.cancel();
     globalTimer = null;
@@ -3593,12 +3637,19 @@ class HomeViewModel extends GMapViewModel {
     }
     dbTimer = null;
     if (!isSameActiveOrderStream) {
+      final version = ++_orderStreamVersion;
+      final actor = AuthService.currentUser?.id;
+      bool currentStream() =>
+          !disposed && version == _orderStreamVersion &&
+          actor == AuthService.currentUser?.id && _activeOrderStreamCode == orderCode &&
+          ongoingOrder?.code?.trim() == orderCode;
       orderUpdateStream?.cancel();
       _lastProcessedOrderSnapshotKey = null;
       _activeOrderStreamCode = orderCode;
       orderUpdateStream =
           fbStore.collection("orders").doc(orderCode).snapshots().listen(
         (event) async {
+          if (!currentStream()) return;
           order = event.data();
           final snapshotKey = [
             orderCode,
@@ -3850,6 +3901,9 @@ class HomeViewModel extends GMapViewModel {
                 "orderSyncedAt",
                 nextOrderSyncedAt,
               );
+              if (!currentStream()) {
+                return;
+              }
             }
             if (!isCompletedReceiptStatus(nextStatus) &&
                 hasStatusChange &&

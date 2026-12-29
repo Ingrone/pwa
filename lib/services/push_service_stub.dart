@@ -1,3 +1,6 @@
+import 'package:pwa/view_models/home.vm.dart' show HomeViewModel;
+import 'package:pwa/services/notification_delivery_guard.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart' show ShorebirdUpdater;
 import 'package:pwa/services/booking_diagnostics.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -46,15 +49,28 @@ const String _pendingOpenedNotificationPayloadStorageKey =
     'pending_opened_notification_payload';
 const String _defaultNotificationTitle = 'Ka-TODA!';
 const String _defaultNotificationBody = 'You have received a notification.';
-const Duration _notificationDedupeWindow = Duration(minutes: 5);
-final Map<String, DateTime> _shownNotificationKeys = {};
+final _deliveryGuard = NotificationDeliveryGuard();
+
+// Test-build milestones only. Never pass payloads, tokens or exception text.
+void _iosTrace(String stage) {
+  if (!const bool.fromEnvironment('PT_NOTIFICATION_QA') ||
+      defaultTargetPlatform != TargetPlatform.iOS) {
+    return;
+  }
+  try {
+    unawaited(appendNotificationDiagnosticLog(
+      source: 'ios_push_qa',
+      message: stage,
+    ).catchError((Object _) {}));
+  } catch (_) {}
+}
 
 void _notifDebug(String message) {
   unawaited(
     appendNotificationDiagnosticLog(
       source: 'push_mobile_${defaultTargetPlatform.name}',
       message: message,
-    ),
+    ).catchError((Object _) {}),
   );
 }
 
@@ -102,22 +118,6 @@ String _notificationDedupeKey(RemoteMessage message) {
       '${message.notification?.body ?? ''}';
 }
 
-bool _shouldSkipDuplicateNotification(RemoteMessage message) {
-  final now = DateTime.now();
-  _shownNotificationKeys.removeWhere(
-    (_, shownAt) => now.difference(shownAt) > _notificationDedupeWindow,
-  );
-
-  final key = _notificationDedupeKey(message);
-  _notifDebug('dedupe check key=$key cached=${_shownNotificationKeys.length}');
-  if (_shownNotificationKeys.containsKey(key)) {
-    _notifDebug('local notification skipped duplicate key=$key');
-    return true;
-  }
-  _shownNotificationKeys[key] = now;
-  return false;
-}
-
 String? _notificationTitleFromMessage(RemoteMessage message) {
   final title = _cleanNotificationText(
     _caseInsensitiveMessageDataValue(
@@ -132,10 +132,6 @@ String? _notificationTitleFromMessage(RemoteMessage message) {
       _cleanNotificationText(message.notification?.title),
     ),
   );
-  _notifDebug(
-    'title resolve rawData=${message.data['title']} '
-    'rawNotification=${message.notification?.title} cleaned=$title',
-  );
   if (title.isEmpty) {
     return _defaultNotificationTitle;
   }
@@ -147,10 +143,8 @@ String _parseNotificationTitle(String title) {
   final normalizedTitle =
       parsed.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
   if (normalizedTitle.contains('ride status update')) {
-    _notifDebug('parse title matched ride status update raw=$title');
     return 'Booking Update';
   }
-  _notifDebug('parse title raw=$title parsed=$parsed');
   return parsed;
 }
 
@@ -169,16 +163,11 @@ String? _notificationBodyFromMessage(RemoteMessage message) {
       _cleanNotificationText(message.notification?.body),
     ),
   );
-  _notifDebug(
-    'body resolve rawData=${message.data['body']} '
-    'rawNotification=${message.notification?.body} cleaned=$body',
-  );
   return body.isEmpty ? _defaultNotificationBody : _parseNotificationBody(body);
 }
 
 String _parseNotificationBody(String body) {
   final parsed = formatBookingNotification(body);
-  _notifDebug('parse body raw=$body parsed=$parsed');
   return parsed;
 }
 
@@ -192,10 +181,6 @@ bool _isRideStatusUpdate(RemoteMessage message) {
       'notification_channel',
     ],
   ).trim().toLowerCase();
-  _notifDebug(
-    'channel resolve explicit=$explicitChannel '
-    'rawTitle=${message.data['title'] ?? message.notification?.title}',
-  );
   if (explicitChannel == _bookingNotificationChannel.id) {
     _notifDebug('channel decision booking explicit');
     return true;
@@ -211,7 +196,7 @@ bool _isRideStatusUpdate(RemoteMessage message) {
       .trim();
   final isBooking = title.contains('ride status update');
   _notifDebug(
-      'channel decision titleFallback=$isBooking normalizedTitle=$title');
+      'channel decision titleFallback=$isBooking');
   return isBooking;
 }
 
@@ -240,27 +225,48 @@ Future<void> _handleLocalNotificationResponse(
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  _notifDebug(
-    'receive background messageId=${message.messageId} '
-    'sentTime=${message.sentTime} ttl=${message.ttl} '
-    'category=${message.category} collapseKey=${message.collapseKey} '
-    'data=${message.data}',
-  );
-  WidgetsFlutterBinding.ensureInitialized();
-  ui.DartPluginRegistrant.ensureInitialized();
+  var stage = 'entry';
+  _iosTrace('background.entry');
   try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
+    _notifDebug(
+      'receive background messageId=${message.messageId} '
+      'sentTime=${message.sentTime} ttl=${message.ttl} '
+      'chat=${message.data['is_chat'] == '1'}',
     );
-    _notifDebug('background firebase initialized');
-  } catch (e) {
-    _notifDebug('background firebase init ignored error=$e');
+    stage = 'binding';
+    WidgetsFlutterBinding.ensureInitialized();
+    stage = 'registrant';
+    // FCM uses the root isolate on iOS. Android starts a separate isolate.
+    if (ui.RootIsolateToken.instance == null) {
+      ui.DartPluginRegistrant.ensureInitialized();
+    }
+    _iosTrace('background.registrantReady');
+    stage = 'firebase';
+    try {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      _notifDebug('background firebase initialized');
+    } catch (e) {
+      _iosTrace('background.firebaseError ${e.runtimeType}');
+      _notifDebug('background firebase init ignored error=${e.runtimeType}');
+    }
+    stage = 'prefs';
+    await StorageService.getPrefs();
+    bookingProbe((p) {
+      final trace = p.notification(TracePoint.pushBackground, message);
+      unawaited(p.observeBackgroundPatch(trace,
+          () async => (await ShorebirdUpdater().readCurrentPatch())?.number));
+    });
+    _notifDebug('background prefs ready');
+    stage = 'localDisplay';
+    await PushService.showLocalNotification(message);
+    _notifDebug('background handler complete messageId=${message.messageId}');
+    _iosTrace('background.complete');
+  } catch (error) {
+    _iosTrace('background.failed $stage ${error.runtimeType}');
+    rethrow;
   }
-  await StorageService.getPrefs();
-  bookingProbe((p) => p.notification(TracePoint.pushBackground, message));
-  _notifDebug('background prefs ready');
-  await PushService.showLocalNotification(message);
-  _notifDebug('background handler complete messageId=${message.messageId}');
 }
 
 class PushService {
@@ -287,14 +293,15 @@ class PushService {
     await _handleInitialRemoteMessage();
     _notifDebug('background handler attaching');
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    _iosTrace('registered');
     unawaited(
       _warmUpMobileMessaging().catchError((Object error) {
-        _notifDebug('warm up failed error=$error');
+        _notifDebug('warm up failed error=${error.runtimeType}');
       }),
     );
     unawaited(
       syncTokenWithServer(requestPermission: false).catchError((Object error) {
-        _notifDebug('initial sync failed error=$error');
+        _notifDebug('initial sync failed error=${error.runtimeType}');
       }),
     );
     _notifDebug('initialize complete');
@@ -395,7 +402,7 @@ class PushService {
       _clearSyncRetryState();
       _notifDebug('sync token complete topics=$topicSignature');
     } catch (e) {
-      _notifDebug('sync token failed error=$e');
+      _notifDebug('sync token failed error=${e.runtimeType}');
       _scheduleSyncRetry(
         requestPermission: false,
         forceSync: true,
@@ -497,7 +504,7 @@ class PushService {
           return token;
         }
       } catch (e) {
-        _notifDebug('apns token attempt error attempt=$attempt error=$e');
+        _notifDebug('apns token attempt error attempt=$attempt error=${e.runtimeType}');
       }
       _notifDebug('apns token waiting attempt=$attempt');
       await Future<void>.delayed(const Duration(milliseconds: 350));
@@ -571,7 +578,7 @@ class PushService {
         );
       }
     } catch (e) {
-      _notifDebug('firebase permission request error=$e');
+      _notifDebug('firebase permission request error=${e.runtimeType}');
     }
 
     try {
@@ -585,7 +592,7 @@ class PushService {
       );
       _notifDebug('local iOS notification permissions requested');
     } catch (e) {
-      _notifDebug('local iOS notification permissions error=$e');
+      _notifDebug('local iOS notification permissions error=${e.runtimeType}');
     }
 
     try {
@@ -599,7 +606,7 @@ class PushService {
       );
       _notifDebug('local macOS notification permissions requested');
     } catch (e) {
-      _notifDebug('local macOS notification permissions error=$e');
+      _notifDebug('local macOS notification permissions error=${e.runtimeType}');
     }
 
     if (defaultTargetPlatform != TargetPlatform.android) {
@@ -633,7 +640,7 @@ class PushService {
         );
       }
     } catch (e) {
-      _notifDebug('android notification permission error=$e');
+      _notifDebug('android notification permission error=${e.runtimeType}');
     }
   }
 
@@ -642,17 +649,18 @@ class PushService {
         'foreground listener attaching existing=${_messageSubscription != null}');
     _messageSubscription ??= FirebaseMessaging.onMessage.listen(
       (RemoteMessage message) async {
+        _iosTrace('foreground.entry');
         bookingProbe((p) => p.notification(TracePoint.pushForeground, message));
+        unawaited(HomeViewModel.recoverBookingChat(message.data));
         _notifDebug(
           'receive foreground messageId=${message.messageId} '
           'sentTime=${message.sentTime} ttl=${message.ttl} '
-          'category=${message.category} collapseKey=${message.collapseKey} '
-          'data=${message.data}',
+          'chat=${message.data['is_chat'] == '1'}',
         );
         await showLocalNotification(message);
       },
       onError: (Object error) {
-        _notifDebug('foreground listener error=$error');
+        _notifDebug('foreground listener error=${error.runtimeType}');
       },
     );
   }
@@ -669,7 +677,7 @@ class PushService {
         );
       },
       onError: (Object error) {
-        _notifDebug('open listener error=$error');
+        _notifDebug('open listener error=${error.runtimeType}');
       },
     );
   }
@@ -686,7 +694,7 @@ class PushService {
         source: 'initial_remote_message',
       );
     } catch (e) {
-      _notifDebug('initial message handling failed error=$e');
+      _notifDebug('initial message handling failed error=${e.runtimeType}');
     }
   }
 
@@ -696,7 +704,7 @@ class PushService {
   }) async {
     _notifDebug(
       'notification opened source=$source messageId=${message.messageId} '
-      'sentTime=${message.sentTime} data=${message.data}',
+      'sentTime=${message.sentTime} chat=${message.data['is_chat'] == '1'}',
     );
     await recordOpenedNotificationPayload(
       Map<String, dynamic>.from(message.data),
@@ -760,7 +768,7 @@ class PushService {
         await syncTokenWithServer(forceSync: true);
       },
       onError: (Object error) {
-        _notifDebug('token refresh listener error=$error');
+        _notifDebug('token refresh listener error=${error.runtimeType}');
       },
     );
   }
@@ -770,19 +778,23 @@ class PushService {
       'create local notification start messageId=${message.messageId} '
       'sentTime=${message.sentTime} dataKeys=${message.data.keys.join(",")}',
     );
-    await _ensureLocalNotificationsInitialized();
-
+    String? key;
+    Object? ticket;
     try {
-      if (_shouldSkipDuplicateNotification(message)) {
+      await _ensureLocalNotificationsInitialized();
+      key = _notificationDedupeKey(message);
+      ticket = _deliveryGuard.reserve(key);
+      if (ticket == null) {
+        _notifDebug('local notification skipped duplicate');
+        _iosTrace('duplicateSkipped');
         return;
       }
 
       final title = _notificationTitleFromMessage(message);
       final body = _notificationBodyFromMessage(message);
-      _notifDebug(
-        'parse result messageId=${message.messageId} title=$title body=$body',
-      );
       if (title == null && body == null) {
+        _deliveryGuard.failed(key, ticket);
+        _iosTrace('emptySkipped');
         _notifDebug(
           'local notification skipped empty title/body messageId=${message.messageId}',
         );
@@ -794,7 +806,7 @@ class PushService {
           : _basicNotificationChannel;
       _notifDebug(
         'create local notification details messageId=${message.messageId} '
-        'channel=${channel.id} title=$title body=$body data=${message.data}',
+        'channel=${channel.id} chat=${message.data['is_chat'] == '1'}',
       );
 
       final androidDetails = AndroidNotificationDetails(
@@ -828,6 +840,7 @@ class PushService {
         'darwinSound=${channel.id == _bookingNotificationChannel.id ? _bookingDarwinNotificationSound : _basicDarwinNotificationSound}',
       );
 
+      _iosTrace('showRequested');
       await _flutterLocalNotificationsPlugin.show(
         Random().nextInt(1000000),
         title,
@@ -839,9 +852,12 @@ class PushService {
         ),
         payload: jsonEncode(message.data),
       );
+      _iosTrace('showReturned');
       _notifDebug('created local notification channel=${channel.id}');
     } catch (e) {
-      _notifDebug('local notification failed error=$e');
+      if (key != null && ticket != null) _deliveryGuard.failed(key, ticket);
+      _iosTrace('showFailed ${e.runtimeType}');
+      _notifDebug('local notification failed error=${e.runtimeType}');
       // Foreground/background notification rendering is best-effort only.
     }
   }

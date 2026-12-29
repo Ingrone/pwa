@@ -26,6 +26,32 @@ void main() {
     p = BookingProbe(sink);
     expect(p.authenticate(), true);
   });
+  test('chat path resolves only known booking codes in this account', () {
+    p.emit(TracePoint.cardBuilt, id: 31, code: 'abc');
+    const message = (messageId: 'demo',sentTime: null,
+      data: {'is_chat':'1','path':'orders/abc/customerDriver/chats'});
+    p.notification(TracePoint.pushForeground, message);
+    expect(rows.last['booking_id'],31);
+    expect(paths.last,'orders/abc/diagnostics');
+    expect(rows.last.containsKey('path'),isFalse);
+    actor = 2;
+    expect(p.authenticate(),isTrue);
+    p.notification(TracePoint.pushForeground, message);
+    expect(rows.last['booking_id'],isNull);
+    expect(paths.last,'booking_diagnostics');
+  });
+  test('reserve a missing-card incident after normal telemetry fills up', () async {
+    for (var n=1; n<=32; n++) {
+      p.emit(TracePoint.cardBuilt, id:n, critical:true);
+      await Future<void>.delayed(Duration.zero);
+    }
+    p.notification(TracePoint.pushForeground, (
+      messageId:'msg',sentTime:null,
+      data:{'is_chat':'1','path':'orders/abc/customerDriver/chats'}));
+    expect(rows.last['event'],'chatNoCard');
+    expect(rows.last['critical'],true);
+    expect(rows.last.containsKey('booking_id'),isFalse);
+  });
   tearDown(() => p.disposeHome());
 
   test('unchanged home skips redundant loading and card observations', () {

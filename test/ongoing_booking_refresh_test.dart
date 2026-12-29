@@ -1,3 +1,4 @@
+import 'dart:ui' show AppLifecycleState;
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -87,6 +88,47 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   setUp(() => bookingId = 0);
+  for (final scenario in ['matching','partial','background','other user','other order','cancelled','logout','offline','empty','active']) {
+    testWidgets('foreground chat recovery: $scenario', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final user = AuthService.currentUser;
+      final token = AuthService.bearerToken;
+      AuthService.currentUser = null;
+      final api = _BookingSubmissionRequest()..delayedOrder=Completer<Order?>();
+      final vm = _BookingFareHomeViewModel()..taxiRequest=api;
+      await vm.initialise();
+      addTearDown(() {
+        vm.dispose();
+        AuthService.currentUser = user;
+        AuthService.bearerToken = token;
+      });
+      AuthService.currentUser = User(id:7,name:'Fixture');
+      AuthService.bearerToken = 'test';
+      const data = {'is_chat':'1','path':'orders/abc/customerDriver/chats'};
+      if (scenario == 'active') vm.ongoingOrder=Order(id:22,code:'other',status:'ready');
+      final read = HomeViewModel.recoverBookingChat(data);
+      final duplicate = HomeViewModel.recoverBookingChat(data);
+      await tester.pump(const Duration(milliseconds:400));
+      if (scenario=='active') {
+        expect(api.reads,0);
+        expect(vm.ongoingOrder?.id,22);
+        return;
+      }
+      expect(api.reads,1);
+      if(scenario=='background') tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      if (scenario=='logout') AuthService.currentUser = null;
+      if (scenario=='offline') {
+        api.delayedOrder!.completeError(StateError('offline'));
+      } else {
+        api.delayedOrder!.complete(scenario=='empty'? null : Order(id:13,taxiOrder:scenario=='partial'?null:TaxiOrder(),
+            userId:scenario=='other user'?8:7,code:scenario=='other order'?'other':'abc',
+            status:scenario=='cancelled'?'cancelled':'preparing'));
+      }
+      await Future.wait([read, duplicate]);
+      expect(vm.ongoingOrder?.id,scenario=='matching'?13:null);
+      expect(vm.bookingUnverified,isFalse);
+    });
+  }
   test('resume reads once for active trips and skips completed receipts',() async {
     final saved=AuthService.currentUser;
     AuthService.currentUser=null;

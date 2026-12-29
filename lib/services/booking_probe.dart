@@ -345,6 +345,9 @@ class BookingProbe {
     final remote = BookingDiagnostics._status(signal);
     final key = '$booking/$status/$remote/$target/$http/$flag/$request';
     final prior = _recent[event];
+    // Repeated stop calls while idle should not crowd out recovery evidence.
+    if ((event == TracePoint.nativeSoundStopped || event == TracePoint.cancelNoCard) &&
+        prior?.$1 == key && now.difference(prior!.$2).inSeconds < 5) { return; }
     if ((event == TracePoint.spotSignal || event == TracePoint.walletChecked ||
             event == TracePoint.patchRead) &&
         prior?.$1 == key &&
@@ -368,6 +371,7 @@ class BookingProbe {
     // delivery, even when routine critical events repeatedly fill the budget.
     final incident = critical && const {
       TracePoint.pushForeground, TracePoint.pushBackground,
+      TracePoint.chatNoCard, TracePoint.cancelNoCard,
       TracePoint.actionRejectedClose,
       TracePoint.nativeSoundFailed, TracePoint.soundFailed,
       TracePoint.soundWithoutCard, TracePoint.assignmentWithoutCard,
@@ -546,7 +550,9 @@ class BookingProbe {
   int notification(TracePoint point, dynamic message, {bool? pending}) {
     final trace = ++_operation;
     final data = message.data;
-    final id = int.tryParse('${data["order_id"] ?? data["booking_id"]}');
+    final chat = BookingChatHint.parse(data);
+    final id = chat?.knownId(_codes) ??
+        int.tryParse('${data["order_id"] ?? data["booking_id"]}');
     final String? key = message.messageId;
     final DateTime? sent = message.sentTime;
     final age = sent == null || sent.millisecondsSinceEpoch <= 0
@@ -565,11 +571,12 @@ class BookingProbe {
         flag: pending,
         critical: pending == true,
         elapsed: age == null || age < 0 || age >= 86400000 ? null : age);
-    if ('${data["is_chat"]}' == '1') {
+    if (chat != null || '${data["is_chat"]}' == '1') {
       // A background handler has no knowledge of the visible widget tree.
       final foreground = point == TracePoint.pushForeground && _foreground;
-      emit(foreground && _card == null ? TracePoint.chatNoCard : TracePoint.chatReceived,
-          id: id, request: trace, flag: foreground);
+      final missing = foreground && _card == null;
+      emit(missing ? TracePoint.chatNoCard : TracePoint.chatReceived,
+          id: id, request: trace, flag: foreground, critical: missing);
     }
     return trace;
   }
@@ -715,7 +722,7 @@ class BookingProbe {
     final cancel = data['cancel_request_status'];
     if (cancel is String && cancel.isNotEmpty && cancel != 'null') {
       emit(_card == null ? TracePoint.cancelNoCard : TracePoint.cancelSignal,
-          order: order, signal: cancel);
+          order: order, signal: cancel, critical: _foreground && _card == null);
     }
     for (final pair in {
       'total': (order.total, TracePoint.fareDifference),

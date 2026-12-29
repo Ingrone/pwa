@@ -1,3 +1,5 @@
+import 'package:pwa/services/notification_delivery_guard.dart';
+import 'package:pwa/view_models/home.vm.dart' show HomeViewModel;
 import 'package:pwa/services/booking_diagnostics.dart';
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 
@@ -12,6 +14,7 @@ import 'package:pwa/utils/booking_text.dart';
 import 'package:pwa/utils/functions.dart';
 
 class PushService {
+  static final _displayGuard = NotificationDeliveryGuard();
   static const String _serviceWorkerPath = '/firebase-messaging-sw.js';
   static const String _defaultNotificationTitle = 'Ka-TODA!';
   static const String _defaultNotificationBody =
@@ -194,9 +197,10 @@ class PushService {
     _messageSubscription ??= FirebaseMessaging.onMessage.listen(
       (RemoteMessage message) {
       bookingProbe((p) => p.notification(TracePoint.pushForeground, message));
+        unawaited(HomeViewModel.recoverBookingChat(message.data));
         _notifDebug(
           'web receive foreground messageId=${message.messageId} '
-          'sentTime=${message.sentTime} data=${message.data}',
+          'sentTime=${message.sentTime} chat=${message.data['is_chat'] == '1'}',
         );
         final rawTitle = _cleanNotificationText(
           _caseInsensitiveMessageDataValue(
@@ -231,16 +235,17 @@ class PushService {
         final body = rawBody.isEmpty
             ? _defaultNotificationBody
             : _parseNotificationBody(rawBody);
-        _notifDebug(
-          'web parse result messageId=${message.messageId} '
-          'title=$title body=$body',
-        );
-        _notifDebug('web create notification title=$title body=$body');
-        html.Notification(
-          title,
-          body: body,
-          icon: '/icons/webiconsmall.png',
-        );
+        final id = message.messageId?.trim();
+        final key = id == null || id.isEmpty ? null : '${AuthService.currentUser?.id}:$id';
+        final ticket = key == null ? null : _displayGuard.reserve(key);
+        if (key != null && ticket == null) return;
+        try {
+          html.Notification(title, body: body, icon: '/icons/webiconsmall.png');
+          _notifDebug('web notification request returned');
+        } catch (error) {
+          if (key != null && ticket != null) _displayGuard.failed(key, ticket);
+          _notifDebug('web notification request failed ${error.runtimeType}');
+        }
       },
     );
   }
