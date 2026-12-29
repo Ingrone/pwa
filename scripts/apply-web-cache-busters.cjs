@@ -75,6 +75,7 @@ function updateBuildWebIndexHtml(versionTag) {
   }
 
   const nextIndexHtml = indexHtml
+    .replace(/("flutter_bootstrap\.js\?v=" \+ encodeURIComponent\(versionTag\))(?: \+ "&diag=2-[a-f0-9]+")?;/, `$1 + "${bundleTag}";`)
     .replace(stylesheetHrefPattern, `href="style/indexstyle.css?v=${versionTag}"`)
     .replace(appVersionPattern, `APP_VERSION = "${versionTag}";`);
 
@@ -193,12 +194,21 @@ function verifyFlutterFonts() {
 }
 
 const versionTag = getVersionTag();
+const bundleHash = require("node:crypto").createHash("sha256")
+  .update(fs.readFileSync(path.join(rootDir, "build/web/main.dart.js")))
+  .digest("hex").slice(0, 10);
+const bundleTag = "&diag=2-" + bundleHash;
 verifyFlutterFonts();
-updateFlutterBootstrap(versionTag);
+updateFlutterBootstrap(versionTag + bundleTag);
 updateBuildWebIndexHtml(versionTag);
 updateBuildWebSw(versionTag);
 updateBuildWebVersionJson(versionTag);
 neutralizeFlutterServiceWorker();
 verifyBuildWebVersion(versionTag);
+for (const file of [flutterBootstrapPath, buildWebIndexHtmlPath]) {
+  if (!fs.readFileSync(file, "utf8").includes(bundleTag)) {
+    throw new Error("Missing bundle hash in " + file);
+  }
+}
 
 console.log(`Applied and verified web cache busters for ${versionTag}`);

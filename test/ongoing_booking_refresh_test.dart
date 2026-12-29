@@ -87,6 +87,28 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   setUp(() => bookingId = 0);
+  test('resume reads once for active trips and skips completed receipts',() async {
+    final saved=AuthService.currentUser;
+    AuthService.currentUser=null;
+    addTearDown(()=>AuthService.currentUser=saved);
+    final api=_BookingSubmissionRequest()..delayedOrder=Completer<Order?>();
+    final vm=_BookingFareHomeViewModel()..taxiRequest=api;
+    await vm.initialise();
+    addTearDown(vm.dispose);
+    AuthService.currentUser=User(id:7,name:'Fixture');
+    await vm.refreshAfterBackground();
+    expect(api.reads,0);
+    vm.ongoingOrder=Order(id:36400,code:'abc',status:'preparing');
+    final read=vm.refreshAfterBackground();
+    await vm.refreshAfterBackground();
+    expect(api.reads,1);
+    api.delayedOrder!.complete(Order(id:36400,code:'abc',status:'ready'));
+    await read;
+    expect(vm.ongoingOrder?.status,'ready');
+    vm.ongoingOrder!.status='delivered';
+    await vm.refreshAfterBackground();
+    expect(api.reads,1);
+  });
   test('map and Home share the same startup booking check',() async {
     final saved=AuthService.currentUser;
     AuthService.currentUser=User(id:7,name:'Fixture');

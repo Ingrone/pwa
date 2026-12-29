@@ -69,9 +69,24 @@ class HomeViewModel extends GMapViewModel {
 
   int _currentReads = 0;
 
-  void retryBookingVerification() {
+  Future<void> refreshAfterBackground() async {
+    if (!_homeReady || disposed || _currentReads > 0 ||
+        !identical(_activeHome, this) || AuthService.currentUser?.id == null ||
+        isResolvingInitialOngoingOrder || _submittingBookingFare != null ||
+        _isHandlingCancelledOrderTransition || _isShowingTerminalOrderDialog) {
+      return;
+    }
+    if (bookingUnverified) {
+      retryBookingVerification(manual: false);
+      return;
+    }
+    final rank = _statusProgressRank(ongoingOrder?.status);
+    if (rank > 0 && rank < 5) await getOngoingOrder();
+  }
+
+  void retryBookingVerification({bool manual = true}) {
     if (!_homeReady || disposed || _currentReads > 0 || !bookingUnverified) return;
-    unawaited(_verification.retryNow());
+    unawaited(_verification.retryNow(manual: manual));
   }
 
   void _onConnectionChange() {
@@ -79,7 +94,7 @@ class HomeViewModel extends GMapViewModel {
     if (ConnectionBannerService.connectionLost.value) {
       if (ongoingOrder != null) requireBookingVerification();
     } else {
-      retryBookingVerification();
+      retryBookingVerification(manual: false);
     }
   }
 
@@ -90,7 +105,19 @@ class HomeViewModel extends GMapViewModel {
     _verification.require(
       active: () => _homeReady && !disposed && actor != null &&
           actor == AuthService.currentUser?.id,
-      refresh: () async { await getOngoingOrder(); },
+      refresh: () async {
+        if (_currentReads > 0 || isResolvingInitialOngoingOrder || _submittingBookingFare != null) return;
+        final manual = _verification.manualRetry;
+        int? attempt;
+        bookingProbe((p) => attempt = p.retryStarted(manual: manual));
+        try {
+          await getOngoingOrder();
+        } finally {
+          if (!disposed && actor == AuthService.currentUser?.id) {
+            bookingProbe((p) => p.retryFinished(attempt, !bookingUnverified));
+          }
+        }
+      },
     );
     if (changed) notifyListeners();
   }

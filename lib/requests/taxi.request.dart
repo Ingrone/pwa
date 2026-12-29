@@ -75,6 +75,7 @@ class TaxiRequest extends HttpService {
     bookingProbe(
       (p) => p.finish(
         observation,
+        localFailure: apiResult.extra['bookingFailure']?.toString(),
         http: apiResult.statusCode,
         body: apiResult.data,
       ),
@@ -86,7 +87,7 @@ class TaxiRequest extends HttpService {
     if (!apiResponse.allGood && !emptyLegacy) {
       BookingDiagnostics.instance.log(
         BookingEvent.apiError,
-        http: apiResult.statusCode,
+        http: apiResult.extra['bookingFailure'] == null ? apiResult.statusCode : null,
         actor: diagnosticsActor,
         reason: BookingReason.request,
       );

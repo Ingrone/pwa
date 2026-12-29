@@ -83,6 +83,7 @@ class BookingDiagnostics {
         .then<void>((_) {}),
   );
 
+  static final _safeCode = RegExp(r'^[A-Za-z0-9_-]{1,80}$');
   static const _allowed = {
     'pending',
     'preparing',
@@ -161,7 +162,8 @@ class BookingDiagnostics {
       if (code != null && order != null && order.code != code) return;
       if (booking != null &&
           candidate != null &&
-          RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(candidate)) {
+          _codes[booking] != candidate &&
+          _safeCode.hasMatch(candidate)) {
         _codes[booking] = candidate;
         if (_codes.length > 8) _codes.remove(_codes.keys.first);
       }

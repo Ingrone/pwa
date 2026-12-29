@@ -144,6 +144,20 @@ class BookingProbe {
   int _seq = 0, _pending = 0, _writes = 0, _dropped = 0, _failed = 0;
   int? patch;
   bool _foreground = true;
+  DateTime? _resumedAt;
+  int? _covered;
+
+  int retryStarted({required bool? manual}) {
+    final n = ++_operation;
+    emit(TracePoint.refreshDequeued, id: _active, request: n, flag: manual, critical: true);
+    return n;
+  }
+
+  void retryFinished(int? n, bool verified) {
+    if (n != null) {
+      emit(TracePoint.signalRefresh, request: n, flag: verified, critical: true);
+    }
+  }
   String _session = '';
   DateTime? _window, _acceptedAt;
   final _recent = <TracePoint, (String, DateTime)>{};
@@ -157,6 +171,21 @@ class BookingProbe {
   int? _soundId, _currentTrace;
   bool _loadingReported = false;
   int? _loadingId;
+  // Skip redundant observer work without bypassing authentication on writes.
+  bool needsLoadingCheck(bool loading, int? id, int? actor) {
+    if (_actor != actor) return true;
+    final armed = _alarms.containsKey(TracePoint.loadingStuck);
+    if (!loading) return armed || _loadingReported;
+    return id != _loadingId || (_foreground && !armed && !_loadingReported);
+  }
+
+  bool needsCardFrame(int? id, bool? current, int? actor) {
+    if (_actor != actor || id != _card || !_foreground) return true;
+    if (id == null) return false;
+    if (current == false) return _covered != id;
+    return current == true && (_covered == id || _resumedAt != null);
+  }
+
   void loading(bool loading, int? id) {
     if (!loading || id != _loadingId) {
       _loadingId = id;
@@ -170,6 +199,8 @@ class BookingProbe {
   }
 
   void disposeHome() {
+    _resumedAt = null;
+    _covered = null;
     emit(TracePoint.homeDisposed);
     _loadingReported = false;
     _card = null;
@@ -251,6 +282,8 @@ class BookingProbe {
       }
       _alarms.clear();
       _operations.clear();
+      _resumedAt = null;
+      _covered = null;
       _loadingReported = false;
       _notifications.clear();
       _recent.clear();
@@ -301,7 +334,8 @@ class BookingProbe {
     if (booking != null &&
         booking > 0 &&
         candidate != null &&
-        RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(candidate) &&
+        _codes[booking] != candidate &&
+        BookingDiagnostics._safeCode.hasMatch(candidate) &&
         (order == null || order.id == booking && order.code == candidate)) {
       _codes[booking] = candidate;
       if (_codes.length > 12) _codes.remove(_codes.keys.first);
@@ -311,7 +345,8 @@ class BookingProbe {
     final remote = BookingDiagnostics._status(signal);
     final key = '$booking/$status/$remote/$target/$http/$flag/$request';
     final prior = _recent[event];
-    if (event == TracePoint.spotSignal &&
+    if ((event == TracePoint.spotSignal || event == TracePoint.walletChecked ||
+            event == TracePoint.patchRead) &&
         prior?.$1 == key &&
         now.difference(prior!.$2).inSeconds < 30) {
       return;
@@ -333,6 +368,7 @@ class BookingProbe {
     // delivery, even when routine critical events repeatedly fill the budget.
     final incident = critical && const {
       TracePoint.pushForeground, TracePoint.pushBackground,
+      TracePoint.actionRejectedClose,
       TracePoint.nativeSoundFailed, TracePoint.soundFailed,
       TracePoint.soundWithoutCard, TracePoint.assignmentWithoutCard,
       TracePoint.activeClearedOnError, TracePoint.refreshStuck,
@@ -412,7 +448,10 @@ class BookingProbe {
   }
 
   void lifecycle(AppLifecycleState state) {
+    final wasForeground = _foreground;
     _foreground = state == AppLifecycleState.resumed;
+    if (!wasForeground && _foreground) _resumedAt = sink.clock();
+    if (!_foreground) _resumedAt = null;
     if (!_foreground) {
       _pendingOrder = null;
       for (final timer in _alarms.values) {
@@ -445,11 +484,31 @@ class BookingProbe {
     }
   }
 
-  void card(Order? order) {
+  void card(Order? order, {bool? routeCurrent}) {
     final id = order?.id;
     if (!_foreground) {
       emit(TracePoint.cardOffstage, order: order);
       return;
+    }
+    if (id != null && routeCurrent == false && _covered != id) {
+      _covered = id;
+      emit(TracePoint.cardOffstage, order: order, flag: false);
+    }
+    if (routeCurrent == true && id != null) {
+      final resumed = _resumedAt;
+      if (resumed != null || _covered == id) {
+        final elapsed = resumed == null ? null : sink.clock().difference(resumed);
+        if (elapsed == null || elapsed.inSeconds < 120) {
+          emit(TracePoint.cardRestored, order: order, flag: true,
+              elapsed: elapsed?.inMilliseconds, critical: true);
+        }
+      }
+      _resumedAt = null;
+      _covered = null;
+    }
+    if (id == null) {
+      _covered = null;
+      _resumedAt = null;
     }
     if (_card == id) return;
     if (id != null && id == _lost) {
@@ -466,12 +525,32 @@ class BookingProbe {
     if (_expected == id) _expected = null;
   }
 
+  // A background isolate may have no patch metadata on the first push.
+  // Never hold up notification handling while reading it.
+  Future<void> observeBackgroundPatch(
+      int trace, Future<int?> Function() read) async {
+    if (patch != null || _actor == null) return;
+    final session = _session;
+    try {
+      final value = await read();
+      if (value == null || value <= 0 || !authenticate() || session != _session) {
+        return;
+      }
+      patch = value;
+      emit(TracePoint.patchRead, request: trace);
+    } catch (_) {
+      // An unavailable updater must not interrupt the notification handler.
+    }
+  }
+
   int notification(TracePoint point, dynamic message, {bool? pending}) {
     final trace = ++_operation;
     final data = message.data;
     final id = int.tryParse('${data["order_id"] ?? data["booking_id"]}');
     final String? key = message.messageId;
     final DateTime? sent = message.sentTime;
+    final age = sent == null || sent.millisecondsSinceEpoch <= 0
+        ? null : sink.clock().difference(sent).inMilliseconds;
     if (key != null &&
         point != TracePoint.pushOpened &&
         point != TracePoint.pushLaunch) {
@@ -485,11 +564,12 @@ class BookingProbe {
         request: trace,
         flag: pending,
         critical: pending == true,
-        elapsed:
-            sent == null ? null : sink.clock().difference(sent).inMilliseconds);
+        elapsed: age == null || age < 0 || age >= 86400000 ? null : age);
     if ('${data["is_chat"]}' == '1') {
-      emit(_card == null ? TracePoint.chatNoCard : TracePoint.chatReceived,
-          id: id);
+      // A background handler has no knowledge of the visible widget tree.
+      final foreground = point == TracePoint.pushForeground && _foreground;
+      emit(foreground && _card == null ? TracePoint.chatNoCard : TracePoint.chatReceived,
+          id: id, request: trace, flag: foreground);
     }
     return trace;
   }
@@ -528,7 +608,9 @@ class BookingProbe {
     if (point == TracePoint.currentRequest) {
       _lastApi = n;
       _currentTrace = _refreshTrace;
-      _watch(TracePoint.refreshStuck, 15, id, request: n);
+      // Fire after the 15-second deadline so an ordinary timeout is not
+      // double counted as a hung refresh.
+      _watch(TracePoint.refreshStuck, 18, id, request: n);
     }
     if (point == TracePoint.submitStart || point == TracePoint.spotStart) {
       if (_lastSubmitted != null && _operations.containsKey(_lastSubmitted)) {
@@ -557,7 +639,7 @@ class BookingProbe {
     return n;
   }
 
-  void finish(int? n, {int? id, int? http, Object? body, Object? error}) {
+  void finish(int? n, {int? id, int? http, Object? body, Object? error, String? localFailure}) {
     final op = _operations.remove(n);
     if (op == null) return;
     if (n == _lastApi) _alarms.remove(TracePoint.refreshStuck)?.cancel();
@@ -581,7 +663,13 @@ class BookingProbe {
         (op.$2 == TracePoint.submitStart || op.$2 == TracePoint.spotStart)) {
       expectBooking(found);
     }
-    final point = empty
+    final localTimeout = const {'deadline', 'connectionTimeout', 'sendTimeout',
+        'receiveTimeout'}.contains(localFailure);
+    final point = localTimeout
+        ? TracePoint.requestTimeout
+        : localFailure != null
+            ? TracePoint.transportFailure
+            : empty
         ? TracePoint.noActiveBooking
         : http == 401 || http == 403
             ? TracePoint.authRejected
@@ -597,7 +685,10 @@ class BookingProbe {
     emit(point,
         id: found ?? id,
         code: code,
-        http: http,
+        // Synthetic status values belong to the UI, never attribute them to HTTP.
+        http: localFailure == null ? http : null,
+        flag: localFailure == null ? null :
+            (localTimeout ? localFailure == 'deadline' : localFailure == 'cancel'),
         elapsed: elapsed,
         request: n,
         critical: op.$2 == TracePoint.submitStart ||
@@ -645,10 +736,15 @@ class BookingProbe {
 List<Widget> traceBookingCard(
     BuildContext context, Order? order, bool Function() valid) {
   try {
+    final actor = AuthService.currentUser?.id;
+    final current = ModalRoute.isCurrentOf(context);
+    if (!BookingProbe.live.needsCardFrame(order?.id, current, actor)) {
+      return const <Widget>[];
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       bookingProbe((p) {
-        if (context.mounted && valid()) {
-          p.card(order);
+        if (context.mounted && valid() && actor == AuthService.currentUser?.id) {
+          p.card(order, routeCurrent: ModalRoute.isCurrentOf(context));
         }
       });
     });

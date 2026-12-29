@@ -77,6 +77,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   late Future<gmaps.LatLng?> _initialCenterFuture;
   Timer? _homeMapInteractionDelayTimer;
   gmaps.LatLng? _homeMapCenter;
+  bool _wasBackgrounded = false;
   bool _isIOSMenuOpen = false;
   bool _acceptedDefaultLocationFallback = false;
   bool _keepHomeMapInteractionBlocked = false;
@@ -102,6 +103,12 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     bookingProbe((p) => p.lifecycle(state));
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      _wasBackgrounded = true;
+    } else if (state == AppLifecycleState.resumed && _wasBackgrounded) {
+      _wasBackgrounded = false;
+      unawaited(homeViewModel.refreshAfterBackground());
+    }
     if (state == AppLifecycleState.resumed) {
       BookingDiagnostics.instance.log(
         BookingEvent.appResumed,
@@ -2052,10 +2059,13 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
       onViewModelReady: (vm) => vm.initialise(),
       builder: (context, vm, child) {
         final frameOrder = vm.ongoingOrder;
-        bookingProbe(
-          (p) =>
-              p.loading(vm.showMapLoadingIndicator.value, vm.ongoingOrder?.id),
-        );
+        if (bookingProbeEnabled) {
+          final loading = vm.showMapLoadingIndicator.value;
+          if (BookingProbe.live.needsLoadingCheck(
+              loading, frameOrder?.id, AuthService.currentUser?.id)) {
+            bookingProbe((p) => p.loading(loading, frameOrder?.id));
+          }
+        }
         _frames.observe(frameOrder, () => mounted && identical(vm.ongoingOrder, frameOrder));
         final mediaQuery = MediaQuery.of(context);
         vm.updateRouteBoundsTopInset(mediaQuery.padding.top);

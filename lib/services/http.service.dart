@@ -78,8 +78,20 @@ class HttpService {
         : null;
     // Bound the whole read, including connection setup. Never replay a write.
     final cancel = url == Api.bookingCurrent ? CancelToken() : null;
-    final deadline = cancel == null ? null :
-        Timer(const Duration(seconds: 15), () => cancel.cancel('Booking read timed out'));
+    var timedOut = false;
+    // A stalled adapter may ignore CancelToken. Bound the caller as well.
+    Future<Response> bounded(Future<Response> operation) {
+      if (cancel == null) return operation;
+      return operation.timeout(const Duration(seconds: 15), onTimeout: () {
+        timedOut = true;
+        cancel.cancel('Booking read timed out');
+        throw DioException(
+          requestOptions: cancel.requestOptions ?? RequestOptions(path: uri),
+          type: DioExceptionType.cancel,
+          error: 'Booking read timed out',
+        );
+      });
+    }
     final requestStartedAt = DateTime.now();
     _logRequestStart("GET", uri, requestStartedAt);
     final bannerSchedule = _startRequestBannerSchedule(
@@ -90,21 +102,33 @@ class HttpService {
 
     try {
       return _handleResponse(
-        await dio.get(
+        await bounded(dio.get(
           uri,
           cancelToken: cancel,
           options: options,
           queryParameters: queryParameters,
-        ),
+        )),
         requestStartedAt: requestStartedAt,
       );
     } on DioException catch (e) {
+      if (cancel != null && e.response == null) {
+        if (timedOut || e.type == DioExceptionType.cancel) {
+          return Response(
+            requestOptions: e.requestOptions,
+            statusCode: timedOut ? 408 : 0,
+            extra: {'bookingFailure': timedOut ? 'deadline' : 'cancel'},
+            data: {'message': timedOut ? 'Booking read timed out.' : 'Booking read cancelled.'},
+          );
+        }
+        final local = await _formatDioException(e, requestStartedAt: requestStartedAt);
+        local.extra['bookingFailure'] = e.type.name;
+        return local;
+      }
       return await _formatDioException(
         e,
         requestStartedAt: requestStartedAt,
       );
     } finally {
-      deadline?.cancel();
       bannerSchedule.cancel();
     }
   }

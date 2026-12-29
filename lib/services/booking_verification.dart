@@ -41,10 +41,12 @@ class BookingVerification {
 
   // Manual retry and reconnect share the scheduled read. A fired or
   // cancelled timer is not eligible for a second concurrent attempt.
-  Future<void> retryNow() async {
+  bool? manualRetry;
+  Future<void> retryNow({bool manual = true}) async {
     final run = _run;
     if (!pending || run == null || _timer?.isActive != true) return;
     _timer!.cancel();
+    manualRetry = manual;
     await run();
   }
 
@@ -67,6 +69,7 @@ class BookingVerification {
         // A failed read stays unverified.
       } finally {
         if (generation == _generation) {
+          manualRetry = null;
           _timer = null;
           if (pending) require(active: active, refresh: refresh);
         }
@@ -79,6 +82,7 @@ class BookingVerification {
     _regression = null;
     _age.stop();
     _generation++;
+    manualRetry = null;
     _run = null;
     _timer?.cancel();
     _timer = null;

@@ -27,6 +27,131 @@ void main() {
     expect(p.authenticate(), true);
   });
   tearDown(() => p.disposeHome());
+
+  test('unchanged home skips redundant loading and card observations', () {
+    final order = Order(id: 36400, status: 'preparing');
+    int checks = 0, frames = 0;
+    for (int i = 0; i < 1000; i++) {
+      if (p.needsLoadingCheck(false, order.id, actor)) {
+        checks++;
+        p.loading(false, order.id);
+      }
+      if (p.needsCardFrame(order.id, true, actor)) {
+        frames++;
+        p.card(order, routeCurrent: true);
+      }
+    }
+    expect(checks, 0);
+    expect(frames, 1);
+    expect(events(), ['cardBuilt']);
+    expect(p.needsCardFrame(order.id, false, actor), isTrue);
+    p.card(order, routeCurrent: false);
+    expect(p.needsCardFrame(order.id, false, actor), isFalse);
+    expect(p.needsCardFrame(order.id, true, actor), isTrue);
+    p.card(order, routeCurrent: true);
+    p.lifecycle(AppLifecycleState.paused);
+    p.lifecycle(AppLifecycleState.resumed);
+    expect(p.needsCardFrame(order.id, true, actor), isTrue);
+    p.card(order, routeCurrent: true);
+    expect(p.needsCardFrame(42, true, actor), isTrue);
+    expect(p.needsCardFrame(order.id, true, 2), isTrue);
+    p.disposeHome();
+    expect(p.needsCardFrame(order.id, true, actor), isTrue);
+  });
+
+  testWidgets('loading guard rearms on resume, change and cancellation', (t) async {
+    expect(p.needsLoadingCheck(true, 7, actor), isTrue);
+    p.loading(true, 7);
+    expect(p.needsLoadingCheck(true, 7, actor), isFalse);
+    expect(p.needsLoadingCheck(true, 8, actor), isTrue);
+    expect(p.needsLoadingCheck(false, 7, actor), isTrue);
+    p.lifecycle(AppLifecycleState.paused);
+    p.lifecycle(AppLifecycleState.resumed);
+    expect(p.needsLoadingCheck(true, 7, actor), isTrue);
+    p.loading(true, 7);
+    await t.pump(const Duration(seconds: 16));
+    expect(events().where((e) => e == 'loadingStuck'), hasLength(1));
+    expect(p.needsLoadingCheck(true, 7, actor), isFalse);
+    expect(p.needsLoadingCheck(false, 7, actor), isTrue);
+    p.loading(false, 7);
+    expect(p.needsLoadingCheck(true, 7, actor), isTrue);
+  });
+  test('background chat does not imply there was no card or a 24 hour delay', () async {
+    final trace=p.notification(TracePoint.pushBackground,(
+      data:<String,dynamic>{'is_chat':'1'}, messageId:'sample',
+      sentTime:DateTime.fromMillisecondsSinceEpoch(0)));
+    expect(rows.first['duration_ms'],isNull);
+    expect(events(),contains('chatReceived'));
+    expect(events(),isNot(contains('chatNoCard')));
+    await p.observeBackgroundPatch(trace,() async=>throw StateError('unavailable'));
+    expect(p.patch,isNull);
+    await p.observeBackgroundPatch(trace,() async=>3);
+    expect(rows.last['event'],'patchRead');
+    expect(rows.last['patch'],3);
+    expect(rows.last['request'],trace);
+  });
+  test('a late patch read never attaches a notification to a new account', () async {
+    final patch=Completer<int?>();
+    final wait=p.observeBackgroundPatch(8,()=>patch.future);
+    actor=2;
+    patch.complete(3);
+    await wait;
+    expect(rows,isEmpty);
+  });
+  testWidgets('deadline does not also report a stuck refresh', (t) async {
+    final n=p.start(TracePoint.currentRequest);
+    await t.pump(const Duration(seconds:15));
+    p.finish(n,localFailure:'deadline',http:408);
+    await t.pump(const Duration(seconds:4));
+    expect(events(),isNot(contains('refreshStuck')));
+    p.start(TracePoint.currentRequest);
+    await t.pump(const Duration(seconds:18));
+    expect(events().where((e)=>e=='refreshStuck'),hasLength(1));
+  });
+  testWidgets('local deadline is not HTTP 400 or server 408', (t) async {
+    for (final (kind,code,point,flag) in [
+      ('deadline',408,'requestTimeout',true),
+      ('receiveTimeout',503,'requestTimeout',false),
+      ('connectionTimeout',408,'requestTimeout',false),
+      ('cancel',0,'transportFailure',true),
+      ('connectionError',503,'transportFailure',false),
+      (null,400,'requestFailed',null),
+      (null,408,'requestTimeout',null),
+    ]){
+      final n=p.start(TracePoint.currentRequest);
+      p.finish(n,http:code,localFailure:kind);
+      expect(rows.last['request'],n);
+      expect(rows.last['event'],point);
+      expect(rows.last['flag'],flag);
+      expect(rows.last['http'],kind==null?code:null);
+      await t.pump();
+    }
+  });
+  testWidgets('covered card, resume and retry observations are correlated', (t) async {
+    final order=Order(id:36400,status:'preparing');
+    p.card(order,routeCurrent:true);
+    p.lifecycle(AppLifecycleState.paused);
+    p.lifecycle(AppLifecycleState.resumed);
+    p.card(order,routeCurrent:false);
+    expect(rows.last['event'],'cardOffstage');
+    expect(rows.last['flag'],false);
+    await t.pump();
+    p.card(order,routeCurrent:true);
+    expect(rows.last['event'],'cardRestored');
+    expect(rows.last['duration_ms'],isNotNull);
+    p.card(order,routeCurrent:true);
+    expect(events().where((e)=>e=='cardRestored'),hasLength(1));
+    for(final source in [null,true,false]){
+      final n=p.retryStarted(manual:source);
+      expect(rows.last['flag'],source);
+      p.retryFinished(n,true);
+      expect(rows.last['request'],n);
+      expect(rows.last['event'],'signalRefresh');
+      expect(rows.last['flag'],true);
+      await t.pump();
+    }
+  });
+
   test('disabled and missing Firebase never escape into the caller', () {
     bool called = false;
     expect(
