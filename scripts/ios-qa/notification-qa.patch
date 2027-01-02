@@ -1,0 +1,76 @@
+diff --git a/ios/Runner/AppDelegate.swift b/ios/Runner/AppDelegate.swift
+index 55a9063d..af3d78ef 100644
+--- a/ios/Runner/AppDelegate.swift
++++ b/ios/Runner/AppDelegate.swift
+@@ -6,6 +6,45 @@ import UserNotifications
+ 
+ @main
+ @objc class AppDelegate: FlutterAppDelegate {
++  #if PT_NOTIFICATION_QA
++  // Local test builds only. Never persist message content or a device token.
++  private static let traceKey = "pt.qa.push.v1"
++  private static let traceQueue = DispatchQueue(label: "pt.qa.push")
++  private static func trace(_ event: String) {
++    let time = Int64(Date().timeIntervalSince1970 * 1000)
++    traceQueue.async {
++      let store = UserDefaults.standard
++      var entries = store.stringArray(forKey: traceKey) ?? []
++      entries.append("\(time) \(event)")
++      store.set(Array(entries.suffix(120)), forKey: traceKey)
++    }
++  }
++
++  @objc private func recordState(_ note: Notification) {
++    let app = UIApplication.shared
++    Self.trace("lifecycle \(note.name.rawValue) state=\(app.applicationState.rawValue) refresh=\(app.backgroundRefreshStatus.rawValue) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
++    if note.name == UIApplication.didBecomeActiveNotification {
++      UNUserNotificationCenter.current().getNotificationSettings { s in
++        Self.trace("settings auth=\(s.authorizationStatus.rawValue) alert=\(s.alertSetting.rawValue) style=\(s.alertStyle.rawValue) sound=\(s.soundSetting.rawValue) lock=\(s.lockScreenSetting.rawValue) center=\(s.notificationCenterSetting.rawValue)")
++      }
++      UNUserNotificationCenter.current().getDeliveredNotifications { items in
++        Self.trace("notificationCenter count=\(items.count) remote=\(items.filter { $0.request.trigger is UNPushNotificationTrigger }.count)")
++      }
++    }
++  }
++
++  override func application(_ application: UIApplication,
++                            didReceiveRemoteNotification userInfo: [AnyHashable: Any],
++                            fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
++    let aps = userInfo["aps"] as? [String: Any]
++    Self.trace("remote state=\(application.applicationState.rawValue) chat=\(userInfo["is_chat"] as? String == "1") alert=\(aps?["alert"] != nil) sound=\(aps?["sound"] != nil) silent=\(aps?["content-available"] as? Int == 1)")
++    super.application(application, didReceiveRemoteNotification: userInfo) { result in
++      Self.trace("remoteCompletion result=\(result.rawValue)")
++      completionHandler(result)
++    }
++  }
++  #endif
++
+   override func application(
+     _ application: UIApplication,
+     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+@@ -18,6 +57,15 @@ import UserNotifications
+     if #available(iOS 10.0, *) {
+       UNUserNotificationCenter.current().delegate = self
+     }
++    #if PT_NOTIFICATION_QA
++    Self.trace("launch")
++    for name in [UIApplication.didEnterBackgroundNotification,
++                 UIApplication.didBecomeActiveNotification,
++                 UIApplication.willResignActiveNotification,
++                 UIApplication.willEnterForegroundNotification] {
++      NotificationCenter.default.addObserver(self, selector: #selector(recordState(_:)), name: name, object: nil)
++    }
++    #endif
+     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+   }
+ 
+@@ -26,6 +74,9 @@ import UserNotifications
+     willPresent notification: UNNotification,
+     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+   ) {
++    #if PT_NOTIFICATION_QA
++    Self.trace("willPresent remote=\(notification.request.trigger is UNPushNotificationTrigger) sound=\(notification.request.content.sound != nil)")
++    #endif
+     if notification.request.trigger is UNPushNotificationTrigger {
+       super.userNotificationCenter(center, willPresent: notification) { _ in }
+       completionHandler([])
