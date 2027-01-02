@@ -14,9 +14,13 @@
     "ota:status": "shorebird releases list",
     "release:android": "node scripts/shorebird.cjs release android",
     "patch:android": "node scripts/shorebird.cjs patch android",
-    "patch:ios": "node scripts/shorebird.cjs patch ios"
+    "patch:ios": "node scripts/shorebird.cjs patch ios",
+    "test:web": "playwright test"
   },
   "dependencies": {
     "firebase": "^12.14.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

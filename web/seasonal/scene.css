@@ -1,0 +1,250 @@
+.hero-section[data-holidays] {
+  position: relative;
+  isolation: isolate;
+  background: var(--season-paper);
+  --season-inset: clamp(10px, 1.5vw, 24px);
+}
+
+.season-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background:
+    radial-gradient(ellipse at 50% 44%, #fffdf9 0%, transparent 64%),
+    radial-gradient(ellipse at 0% 100%, var(--season-wash), transparent 54%),
+    linear-gradient(125deg, var(--season-paper) 54%, var(--season-wash));
+}
+
+.season-scene::after {
+  content: "";
+  position: absolute;
+  inset: var(--season-inset);
+  border: 1px solid var(--season-foil);
+  opacity: .34;
+}
+
+.hero-section[data-holidays] .hero-container {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 810px;
+  padding-inline: clamp(32px, 6vw, 90px);
+  color: #182e37;
+  --color-branding: var(--season-ink);
+}
+
+/* The source logo includes a generous transparent margin. */
+.hero-section[data-holidays] .hero-logo {
+  width: clamp(150px, 21svh, 224px) !important;
+  margin: -32px 0 -32px !important;
+}
+
+.season-caption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+  margin: 12px 0 clamp(14px, 2svh, 24px);
+  color: var(--season-ink);
+  font-size: clamp(10px, .85vw, 12px);
+  font-weight: 700;
+  letter-spacing: .17em;
+  line-height: 1.5;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.season-caption::before, .season-caption::after {
+  content: "";
+  flex: 0 0 clamp(12px, 2.2vw, 36px);
+  height: 1px;
+  background: var(--season-foil);
+}
+
+.hero-section[data-holidays] .hero-title {
+  max-width: 15ch;
+  margin: 0;
+  font-size: clamp(38px, 5.2vw, 78px);
+  font-weight: 600;
+  line-height: 1.035;
+  letter-spacing: -.055em;
+  text-wrap: balance;
+}
+
+.hero-section[data-holidays] .hero-subtitle {
+  max-width: 53ch;
+  margin: clamp(15px, 2.3svh, 23px) auto clamp(19px, 3svh, 32px);
+  color: #40525a;
+  font-size: clamp(14px, 1.14vw, 17px);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.hero-section[data-holidays] .button-cta {
+  margin: 0;
+  padding: 14px 29px;
+  color: #fff;
+  background: var(--season-ink);
+  font-weight: 600;
+  box-shadow: 0 4px 14px #2730271c;
+  animation: none;
+}
+
+.hero-section[data-holidays] .button-cta::before,
+.hero-section[data-holidays] .button-cta::after { display: none; }
+
+.hero-section[data-holidays] .button-cta:focus-visible {
+  outline: 2px solid var(--season-ink);
+  outline-offset: 4px;
+}
+
+/* A second or third observance gets another corner of the same composition. */
+.season-illustrations img {
+  position: absolute;
+  left: calc(var(--season-inset) + 1vw);
+  bottom: calc(var(--season-inset) + 1svh);
+  width: min(24vw, 35svh, 340px);
+  height: auto;
+}
+
+.season-illustrations img:nth-child(2) {
+  inset: calc(var(--season-inset) + 1svh) calc(var(--season-inset) + 1vw) auto auto;
+  width: min(19vw, 29svh, 270px);
+}
+
+.season-illustrations img:nth-child(3) {
+  top: calc(var(--season-inset) + 1svh);
+  bottom: auto;
+  width: min(15vw, 22svh, 210px);
+}
+
+.season-illustrations img:nth-child(4) {
+  left: auto;
+  right: calc(var(--season-inset) + 55px);
+  width: min(14vw, 20svh, 180px);
+}
+
+/* The engraved corner balances the full-color illustration across the hero. */
+.season-engraving {
+  position: absolute;
+  top: min(-32px, -5vw);
+  right: min(-32px, -5vw);
+  width: clamp(190px, 29vw, 450px);
+  aspect-ratio: 1;
+  color: var(--season-foil);
+  opacity: .42;
+}
+
+.season-engraving[data-pattern="rays"] {
+  border-radius: 50%;
+  background: repeating-conic-gradient(from -8deg, currentColor 0 .3deg, transparent .45deg 6deg);
+  mask-image: radial-gradient(closest-side, transparent 18%, #000 19% 83%, transparent 98%);
+}
+
+.season-engraving[data-pattern="moon"] {
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 53% 45%, transparent 0 11px, currentColor 12px, transparent 13px 20px);
+  mask-image: linear-gradient(150deg, #000 10%, transparent 83%);
+}
+
+.season-engraving[data-pattern="lattice"] {
+  border-radius: 50%;
+  background:
+    repeating-linear-gradient(45deg, transparent 0 15px, currentColor 15px 16px, transparent 16px 25px),
+    repeating-linear-gradient(-45deg, transparent 0 15px, currentColor 15px 16px, transparent 16px 25px);
+  mask-image: radial-gradient(ellipse at 68% 24%, #000 6%, transparent 72%);
+}
+
+.season-engraving[data-pattern="petals"] {
+  border-radius: 65% 0 65% 0;
+  background: repeating-radial-gradient(ellipse at 90% 7%, transparent 0 10px, currentColor 11px, transparent 12px 18px);
+  mask-image: linear-gradient(145deg, #000 25%, transparent 86%);
+}
+
+.season-engraving[data-pattern="cobweb"] {
+  top: var(--season-inset);
+  right: var(--season-inset);
+  width: clamp(92px, 15vw, 215px);
+  transform: scaleX(-1);
+  background: url("./art/cobweb.svg") center / contain no-repeat;
+}
+
+.season-details i {
+  position: absolute;
+  left: 13%;
+  top: 18%;
+  width: 10px;
+  aspect-ratio: 1;
+  color: var(--season-foil);
+  background: currentColor;
+  opacity: .66;
+}
+
+.season-details i:nth-child(2) { left: 23%; top: 11%; width: 7px; animation-delay: -2s; }
+.season-details i:nth-child(3) { left: 7%; top: 55%; width: 6px; animation-delay: -4s; }
+.season-details i:nth-child(4) { left: 86%; top: 47%; width: 8px; animation-delay: -5s; }
+.season-details i:nth-child(5) { left: 76%; top: 83%; width: 11px; animation-delay: -1s; }
+.season-details i:nth-child(6) { left: 91%; top: 74%; width: 6px; animation-delay: -3s; }
+
+.season-details[data-shape="star"] i {
+  clip-path: polygon(50% 0, 61% 38%, 100% 50%, 61% 61%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+.season-details[data-shape="diamond"] i { clip-path: polygon(50% 0, 82% 50%, 50% 100%, 18% 50%); }
+.season-details[data-shape="confetti"] i { border-radius: 1px; height: 4px; }
+.season-details[data-shape="confetti"] i:nth-child(3n) { color: #38877c; }
+.season-details[data-shape="confetti"] i:nth-child(3n + 1) { color: #b85d48; }
+.season-details[data-shape="leaf"] i, .season-details[data-shape="petal"] i { border-radius: 85% 10%; }
+.season-details[data-shape="ember"] i { border-radius: 80% 8% 60% 45%; }
+.season-details[data-shape="pigment"] i { border-radius: 50%; color: #159792; box-shadow: 5px -6px 0 -2px #db718f; }
+.season-details[data-shape="pigment"] i:nth-child(even) { color: #d78a27; }
+.season-details[data-shape="heart"] i {
+  clip-path: polygon(50% 96%, 8% 52%, 0 30%, 8% 12%, 25% 5%, 40% 8%, 50% 22%, 60% 8%, 75% 5%, 92% 12%, 100% 30%, 92% 52%);
+}
+.season-details[data-shape="bat"] i {
+  color: #513651;
+  width: 22px;
+  height: 11px;
+  clip-path: polygon(0 0, 28% 20%, 43% 48%, 43% 21%, 50% 33%, 57% 21%, 57% 48%, 72% 20%, 100% 0, 86% 63%, 73% 51%, 62% 77%, 51% 100%, 38% 77%, 27% 51%, 14% 63%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .season-illustrations [data-motion="rise"] { animation: season-rise 8s ease-in-out infinite; }
+  .season-illustrations [data-motion="sway"] { transform-origin: 50% 8%; animation: season-sway 7s ease-in-out infinite; }
+  .season-illustrations [data-motion="breathe"] { animation: season-breathe 9s ease-in-out infinite; }
+  .season-details i { animation-name: season-drift; animation-duration: 8s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+  .season-details[data-shape="star"] i, .season-details[data-shape="diamond"] i { animation-name: season-glint; }
+  .season-details[data-shape="bat"] i { animation-name: season-flight; animation-duration: 10s; }
+}
+
+@keyframes season-rise { 50% { transform: translateY(-8px) rotate(1deg); } }
+@keyframes season-sway { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+@keyframes season-breathe { 50% { transform: translateY(-3px) scale(1.015); } }
+@keyframes season-drift { 50% { transform: translate(9px, -15px) rotate(32deg); opacity: .38; } }
+@keyframes season-glint { 50% { transform: scale(.68); opacity: .22; } }
+@keyframes season-flight { 35% { transform: translate(22px, -12px) rotate(-10deg); } 70% { transform: translate(42px, 2px) rotate(8deg); opacity: .18; } }
+
+@media (max-width: 680px) {
+  .season-illustrations img { width: min(34vw, 19svh); }
+  .season-illustrations img:nth-child(2) { width: min(29vw, 17svh); }
+  .season-illustrations img:nth-child(3), .season-illustrations img:nth-child(4) { width: min(23vw, 14svh); }
+  .season-engraving { width: 42vw; }
+  .season-details i:nth-child(3), .season-details i:nth-child(4) { display: none; }
+  .hero-section[data-holidays] .hero-container { padding-inline: 32px; }
+  .hero-section[data-holidays] .hero-subtitle { max-width: 38ch; }
+}
+
+@media (max-width: 680px) and (max-height: 720px) {
+  .season-illustrations img:first-child { width: min(24vw, 15svh); }
+}
+
+@media (max-height: 580px) {
+  .hero-section[data-holidays] .hero-logo { width: 100px !important; margin: -15px 0 -20px !important; }
+  .hero-section[data-holidays] .hero-title { font-size: clamp(27px, 4.3vw, 44px); }
+  .hero-section[data-holidays] .hero-subtitle { font-size: 13px; margin-block: 10px 14px; }
+  .hero-section[data-holidays] .button-cta { padding-block: 10px; }
+  .season-caption { margin-block: 5px 9px; }
+  .season-illustrations img { width: min(26vw, 20svh); }
+}

@@ -2,6 +2,33 @@
 
 PPC TODA
 
+## Seasonal landing page
+
+`/home` selects its illustrations in Philippine time. Overlapping holidays share the page, with an illustration for each. The artwork stays still when the visitor requests reduced motion. To preview a single design, open `/home?holiday=christmas` and substitute any preview key below.
+
+| Holiday | Display window | Preview key |
+| --- | --- | --- |
+| New Year | December 31 through January 6 | `new-year` |
+| Lunar New Year | First two days of the Chinese lunar year | `lunar-new-year` |
+| Valentine’s Day | February 14 | `valentines` |
+| Holi | Two days starting on Holika Dahan | `holi` |
+| Holy Week & Easter | Palm Sunday through Easter Sunday | `holy-week` |
+| Ramadan | The full fasting month | `ramadan` |
+| Eid al-Fitr | First three days of Shawwal | `eid-al-fitr` |
+| Eid al-Adha | Four days starting on 10 Dhu al-Hijjah | `eid-al-adha` |
+| Mid-Autumn Festival | Fifteenth day of the eighth Chinese lunar month | `mid-autumn` |
+| Diwali | Five days starting on Dhanteras | `diwali` |
+| Halloween & Undas | October 31 through November 2 | `halloween-undas` |
+| Thanksgiving | Second Monday in October (Canada) and fourth Thursday in November (U.S.), one day each | `thanksgiving` |
+| Hanukkah | Eight nights starting on the eve of 25 Kislev, with an 18:00 Philippine display cutoff | `hanukkah` |
+| Christmas | December 1 through December 30 | `christmas` |
+
+Edit the artwork and palette in `web/seasonal/`. A Flutter web build copies the page and its module into `build/web/`. To preview either directory on its own, run `python3 -m http.server 4186 --bind 127.0.0.1 --directory web` (or use `--directory build/web`) and open `http://127.0.0.1:4186/home.html?holiday=christmas`.
+
+Run the browser tests with `npm ci`, `npx playwright install chromium`, and `npm run test:web -- seasonal.spec.ts`. Set `CHROMIUM_PATH` to use an existing Chromium executable.
+
+`web/seasonal/dates.js` holds Chinese and Hindu festival dates for 2024–2099. It also accepts Philippine moon-sighting announcements by Hijri year. Until a local date is entered, Ramadan and the two Eids follow the browser’s Umm al-Qura calendar. [Hong Kong Observatory conversion tables](https://www.hko.gov.hk/en/gts/time/conversion.htm) · [Philippine Eid announcement](https://pco.gov.ph/news_releases/palace-declares-march-20-regular-holiday-nationwide-for-eidl-fitr/)
+
 ## Mobile updates
 
 ClientUpdates checks Shorebird at startup, when returning from the background,
